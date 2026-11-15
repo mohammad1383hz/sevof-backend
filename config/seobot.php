@@ -12,6 +12,9 @@ return [
     'max_extra_urls_per_group' => 3,
     'max_extra_urls_total' => 25,
     'connect_timeout' => 8,
+    // Storefront password for Shopify stores still in development ("Restrict access with password").
+    // shortcut: one password for every store, move to a per-site setting when real customers need it.
+    'shopify_storefront_password' => env('CRAWLER_SHOPIFY_STOREFRONT_PASSWORD'),
     ],
 
     // Direct OpenAI (no regional proxy). The `gapgpt` DB table is the key pool for chat calls:

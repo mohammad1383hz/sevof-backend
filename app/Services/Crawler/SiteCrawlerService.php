@@ -6,6 +6,8 @@ use DOMDocument;
 use DOMElement;
 use DOMNode;
 use DOMXPath;
+use GuzzleHttp\Cookie\CookieJar;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -25,6 +27,11 @@ class SiteCrawlerService
      * مجموعه‌ی raw href هایی که داخل تمام کانتینرهای ناوبار پیدا شده‌اند.
      */
     protected array $navHrefSet = [];
+
+    /** Cookies of the current crawl (keeps a Shopify storefront unlocked between pages). */
+    protected ?CookieJar $cookies = null;
+
+    protected bool $storefrontUnlockTried = false;
 
     /**
      * لینک‌های یوتیلیتی/غیر-Entity که هرگز نباید به‌عنوان Entity به AI
@@ -100,6 +107,8 @@ class SiteCrawlerService
 
         $this->navigationTree = null;
         $this->navHrefSet = [];
+        $this->cookies = new CookieJar();
+        $this->storefrontUnlockTried = false;
 
         Log::info('[Crawler] شروع کراول', [
             'base_url' => $baseUrl,
@@ -199,11 +208,21 @@ class SiteCrawlerService
      */
     protected function fetchPage(string $url, string $userAgent, int $timeout): array
     {
-        $response = Http::withHeaders(['User-Agent' => $userAgent])
-            ->connectTimeout((int) config('seobot.crawler.connect_timeout', 8))
-            ->timeout($timeout)
-            ->withOptions(['verify' => false])
-            ->get($url);
+        $response = $this->http($userAgent, $timeout)->get($url);
+
+        // A Shopify store in development answers every page with its password form: unlock once, then retry.
+        if ($this->isShopifyPasswordPage($response) && ! $this->storefrontUnlockTried) {
+            $this->storefrontUnlockTried = true;
+
+            if ($this->unlockShopifyStorefront($url, $response, $userAgent, $timeout)) {
+                $response = $this->http($userAgent, $timeout)->get($url);
+            }
+        }
+
+        if ($this->isShopifyPasswordPage($response)) {
+            // Never analyze Shopify's password screen as if it were the store.
+            return ['status' => 401, 'content_type' => '', 'body' => '', 'via' => 'shopify-password'];
+        }
 
         return [
             'status' => $response->status(),
@@ -211,6 +230,65 @@ class SiteCrawlerService
             'body' => $response->body(),
             'via' => 'direct',
         ];
+    }
+
+    protected function http(string $userAgent, int $timeout): \Illuminate\Http\Client\PendingRequest
+    {
+        return Http::withHeaders(['User-Agent' => $userAgent])
+            ->connectTimeout((int) config('seobot.crawler.connect_timeout', 8))
+            ->timeout($timeout)
+            ->withOptions(['verify' => false, 'cookies' => $this->cookies ??= new CookieJar()]);
+    }
+
+    /** Shopify's "Restrict access with password" screen (every theme posts form_type=storefront_password). */
+    protected function isShopifyPasswordPage(Response $response): bool
+    {
+        return $response->successful() && str_contains($response->body(), 'storefront_password');
+    }
+
+    /**
+     * Submits the configured storefront password with the form's own hidden fields.
+     * Shopify then sets its storefront cookie, which the shared cookie jar keeps for the rest of the crawl.
+     */
+    protected function unlockShopifyStorefront(string $url, Response $passwordPage, string $userAgent, int $timeout): bool
+    {
+        $password = (string) config('seobot.crawler.shopify_storefront_password');
+
+        if ($password === '') {
+            Log::warning('[Crawler] Shopify storefront is password protected; set CRAWLER_SHOPIFY_STOREFRONT_PASSWORD to crawl it', ['url' => $url]);
+
+            return false;
+        }
+
+        $fields = ['form_type' => 'storefront_password', 'utf8' => '✓'];
+
+        $document = new DOMDocument();
+        libxml_use_internal_errors(true);
+        $document->loadHTML($passwordPage->body());
+        libxml_clear_errors();
+
+        $hidden = (new DOMXPath($document))->query("//form[.//input[@name='form_type' and @value='storefront_password']]//input[@type='hidden']");
+        foreach ($hidden ?: [] as $input) {
+            if ($input instanceof DOMElement && $input->getAttribute('name') !== '') {
+                $fields[$input->getAttribute('name')] = $input->getAttribute('value');
+            }
+        }
+        $fields['password'] = $password;
+
+        $origin = parse_url((string) ($passwordPage->effectiveUri() ?? $url));
+        $endpoint = ($origin['scheme'] ?? 'https').'://'.($origin['host'] ?? '').'/password';
+
+        try {
+            $this->http($userAgent, $timeout)->asForm()->post($endpoint, $fields);
+        } catch (Throwable $e) {
+            Log::warning('[Crawler] Shopify storefront unlock failed', ['url' => $endpoint, 'error' => $e->getMessage()]);
+
+            return false;
+        }
+
+        Log::info('[Crawler] Shopify storefront password submitted', ['url' => $endpoint]);
+
+        return true;
     }
 
     /**
