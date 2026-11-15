@@ -38,8 +38,8 @@ class GoogleSearchConsoleController extends Controller
             ['site' => $site, 'returnTo' => $returnTo] = $service->completeAuthorization($validated['code'], $validated['state']);
 
             return redirect()->away($returnTo === 'automation'
-                ? $this->frontendUrl().'/sites/'.$site->id.'/dashboard?gsc=connected'
-                : $this->frontendUrl().'/dashboard?site='.$site->id.'&gsc=connected');
+                ? $this->frontendUrl().'/sites/'.$site->getRouteKey().'/dashboard?gsc=connected'
+                : $this->frontendUrl().'/dashboard?site='.$site->getRouteKey().'&gsc=connected');
         } catch (Throwable $exception) {
             report($exception);
 

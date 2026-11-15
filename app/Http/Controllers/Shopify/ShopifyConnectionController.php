@@ -60,9 +60,10 @@ class ShopifyConnectionController extends Controller
             $site = $connection->site;
 
             // Pull the catalog right away so product SEO works without waiting for the nightly sync.
-            SyncSiteProductsJob::dispatch($site->id);
+            // force: an earlier crawl-based sync must not make the new Shopify catalog wait a day.
+            SyncSiteProductsJob::dispatch($site->id, force: true);
 
-            return redirect()->away($this->front().'/sites/'.$site->id.'/dashboard?shopify=connected');
+            return redirect()->away($this->front().'/sites/'.$site->getRouteKey().'/dashboard?shopify=connected');
         } catch (Throwable $e) {
             report($e);
 
@@ -90,7 +91,7 @@ class ShopifyConnectionController extends Controller
         $connection = ShopifyConnection::where('shop_domain', $shop)->latest('id')->first();
 
         if ($connection?->site) {
-            return redirect()->away($this->front().'/sites/'.$connection->site->id.'/dashboard');
+            return redirect()->away($this->front().'/sites/'.$connection->site->getRouteKey().'/dashboard');
         }
 
         return redirect()->away($this->front().'/shopify/connect?shop='.rawurlencode($shop));

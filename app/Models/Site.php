@@ -37,6 +37,7 @@ class Site extends Model
              'categories' => 'array',   // ⬅️ اضافه کن
         'tags' => 'array',
             'analyzed_at' => 'datetime',
+            'products_synced_at' => 'datetime',
                 'keywords' => 'array', // این خط جدیده
 
         ];
