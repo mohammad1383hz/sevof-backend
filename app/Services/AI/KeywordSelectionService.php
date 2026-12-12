@@ -23,7 +23,7 @@ class KeywordSelectionService
         $response = Http::withToken($apiKey)
             ->timeout(120)
             ->post(rtrim(config('seobot.openai.base_url'), '/').'/chat/completions', [
-                'model' => 'gpt-5-nano',
+                'model' => 'gpt-5.4-nano',
                 // 'temperature' => 0.4,
                 'response_format' => [
                     'type' => 'json_schema',
@@ -72,7 +72,7 @@ class KeywordSelectionService
                 user: $site->user,
                 serviceName: 'ai.keyword_selection',
                 usage: $usage,
-                model: 'gpt-5-nano',
+                model: 'gpt-5.4-nano',
             );
         }
 

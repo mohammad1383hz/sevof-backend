@@ -34,7 +34,7 @@ class CompetitorGapResearchService
     public const TYPE_COMPETITOR_GAPS = 'competitor_gaps';
 
     private const DATA_SOURCE = 'justserp_ai';
-    private const AI_MODEL = 'gpt-5-nano';
+    private const AI_MODEL = 'gpt-5.4-nano';
     private const MAX_KEYWORDS = 12;
     private const MAX_COMPETITORS = 8;
     private const MAX_GAP_CANDIDATES = 15;

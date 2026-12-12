@@ -170,7 +170,7 @@ class ContentResearchService
         }
 
         $response = $this->callGapgptChat([
-            'model' => 'gpt-5-nano',
+            'model' => 'gpt-5.4-nano',
             // 'temperature' => 0.2,
             'response_format' => [
                 'type' => 'json_schema',
@@ -243,7 +243,7 @@ class ContentResearchService
                 user: $billableUser,
                 serviceName: 'ai.keyword_cluster_estimation',
                 usage: $usage,
-                model: 'gpt-5-nano',
+                model: 'gpt-5.4-nano',
                 metadata: ['site_id' => $site->id],
             );
         } elseif ($usage) {

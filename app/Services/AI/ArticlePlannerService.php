@@ -78,7 +78,7 @@ PROMPT;
 
         try {
             $result = $this->writer->chat(
-                model: 'gpt-5-nano',
+                model: 'gpt-5.4-nano',
                 system: $system,
                 user: $user,
                 schemaName: 'article_plan',

@@ -46,7 +46,7 @@ class BannerGeneratorService
     protected const TARGET_HEIGHT_PX = 160;
     protected const MAX_WIDTH_PX = 1100;
 
-    protected const MODEL = 'gpt-5-mini';
+    protected const MODEL = 'gpt-5.4-mini';
 
     public function __construct(protected SiteLogoResolver $logoResolver) {}
 

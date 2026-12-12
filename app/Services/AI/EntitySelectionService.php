@@ -12,7 +12,7 @@ class EntitySelectionService
 {
     use RecordsTokenUsage, UsesGapgptApiKey;
 
-    public const MODEL = 'gpt-5-nano';
+    public const MODEL = 'gpt-5.4-nano';
     // این resolver داخل request وب اجرا می‌شود؛ نباید از max_execution_time پیش‌فرض PHP عبور کند.
     protected const MODEL_TIMEOUT_SECONDS = 8;
 

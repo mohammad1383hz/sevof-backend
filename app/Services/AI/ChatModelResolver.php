@@ -20,7 +20,7 @@ class ChatModelResolver
 public const PRO_API_MODEL = 'gpt-5.4-mini';
 
     /** Outline/هدینگ/متا در Pro: کیفیت پیروی از قوانین خیلی بهتر از mini با کسری از هزینه‌ی luna. */
-    public const PRO_PLANNING_API_MODEL = 'gpt-5-mini';
+    public const PRO_PLANNING_API_MODEL = 'gpt-5.4-mini';
 
     /** مدل مراحل ساختار و متا بر اساس مدل متنِ انتخاب‌شده‌ی مقاله (selected_model). */
     public static function planningModelFor(?string $selectedApiModel): string
