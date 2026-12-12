@@ -826,7 +826,7 @@ PROMPT;
         array $schema,
         int $timeout = 60,
         int $maxTokens = 1200,
-        string $reasoningEffort = 'minimal',
+        string $reasoningEffort = 'low',
     ): array {
         $startedAt = microtime(true);
 

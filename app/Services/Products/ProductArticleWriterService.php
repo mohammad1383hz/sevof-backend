@@ -1557,7 +1557,7 @@ PROMPT,
             temperature: 0.4,
             timeout: 150,
             maxTokens: 1200,
-            reasoningEffort: 'minimal',
+            reasoningEffort: 'low',
         );
 
         // ---- focus keyword: کلمه‌ی Brief (که هدینگ‌ها و مقدمه با آن ساخته شده‌اند) اگر در متن هست قطعی است ----

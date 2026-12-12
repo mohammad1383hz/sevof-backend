@@ -180,7 +180,12 @@ trait UsesGapgptApiKey
 
         $psrResponse = new \GuzzleHttp\Psr7\Response(
             $status,
-            ['Content-Type' => 'application/json'],
+            [
+                'Content-Type' => 'application/json',
+                // بدنه sanitize می‌شود و متن انگلیسی پروایدر از بین می‌رود؛ بدون این هدر، fallback
+                // reasoning_effort در ارسالِ caller هیچ‌وقت خطای «unsupported» را تشخیص نمی‌داد.
+                ...($this->isUnsupportedParamError($response) ? ['X-Ai-Error-Code' => 'unsupported_param'] : []),
+            ],
             $safeBody
         );
 
@@ -189,6 +194,10 @@ trait UsesGapgptApiKey
 
     protected function isUnsupportedParamError(Response $response): bool
     {
+        if ($response->header('X-Ai-Error-Code') === 'unsupported_param') {
+            return true;
+        }
+
         if ($response->status() !== 400) {
             return false;
         }

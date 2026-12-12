@@ -54,4 +54,25 @@ class ReasoningEffortFallbackTest extends TestCase
         $this->assertSame(['minimal', 'low'], $efforts);
         $this->assertFalse($this->unsupported()->getValue()); // بقیه‌ی درخواست‌های این پروسه همچنان 'low' می‌فرستند
     }
+
+    /** در پروداکشن بدنه‌ی خطا sanitize می‌شود و متن انگلیسی پروایدر از بین می‌رود؛ تشخیص باید باز هم کار کند. */
+    public function test_sanitized_unsupported_error_still_triggers_fallback(): void
+    {
+        config(['app.debug' => false]);
+
+        Http::fake(['ai.test/*' => Http::sequence()
+            ->push(['error' => ['message' => "Unsupported value: 'reasoning_effort' does not support 'medium' with this model."]], 400)
+            ->push(['choices' => [['message' => ['content' => '{"ok":"yes"}'], 'finish_reason' => 'stop']], 'usage' => ['prompt_tokens' => 10, 'completion_tokens' => 5]]),
+        ]);
+
+        $result = app(ArticleWriterService::class)->chat(
+            model: 'gpt-5.4-mini', system: 's', user: 'u', schemaName: 'meta_test',
+            schema: ['type' => 'object', 'properties' => ['ok' => ['type' => 'string']], 'required' => ['ok'], 'additionalProperties' => false],
+            reasoningEffort: 'medium',
+        );
+
+        $this->assertSame(['ok' => 'yes'], $result);
+        $efforts = collect(Http::recorded())->map(fn ($pair) => $pair[0]['reasoning_effort'] ?? null)->all();
+        $this->assertSame(['medium', 'low'], $efforts);
+    }
 }

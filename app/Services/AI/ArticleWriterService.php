@@ -26,7 +26,7 @@ class ArticleWriterService
      * 💰 سطح reasoning برای مدل‌های reasoning (gpt-5*, o*).
      * توکن‌های reasoning مثل خروجی حساب می‌شوند و بدون این مقدار مدل خیلی بیشتر از نیاز «فکر» می‌کند.
      * اگر پروکسی gapgpt این پارامتر را قبول نکرد، مقدار را null بگذار تا ارسال نشود.
-     * مقادیر مجاز: 'minimal' | 'low' | 'medium' | 'high'
+     * مقادیر مجاز: 'low' | 'medium' | 'high' ('minimal' را gpt-5.4 به بعد رد می‌کند)
      */
     private const REASONING_EFFORT = 'low';
 
@@ -1894,8 +1894,8 @@ PROMPT,
                 temperature: 0.4,
                 timeout: 150,
                 maxTokens: 1200,
-                // چند خط متا فکر زیادی نمی‌خواهد؛ با 'low' بیشتر از نصف خروجی توکن reasoning بود
-                reasoningEffort: 'minimal',
+                // کم‌ترین مقدار مجاز همین 'low' است؛ 'minimal' را gpt-5.4 به بعد رد می‌کند
+                reasoningEffort: 'low',
                 language: ContentLanguage::forSite($article->site),
             );
         } catch (Throwable $e) {
