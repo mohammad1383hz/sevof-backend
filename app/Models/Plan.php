@@ -13,8 +13,8 @@ class Plan extends Model
     use HasPublicToken;
     use HasFactory;
 
-    /** مدت‌های قابل خرید (ماه) */
-    public const PERIODS = [1, 3, 6];
+    /** Purchasable periods in months: monthly, 6 months and yearly. */
+    public const PERIODS = [1, 6, 12];
 
    protected $guarded = [
         'id',
@@ -30,6 +30,7 @@ class Plan extends Model
             'price' => 'integer',
             'quarterly_discount_percentage' => 'integer',
             'semiannual_discount_percentage' => 'integer',
+            'annual_discount_percentage' => 'integer',
             'features' => 'array',
         ];
     }
@@ -38,7 +39,7 @@ public function getFinalPriceAttribute(): int
         return $this->priceFor(1);
     }
 
-    /** مدت‌هایی که این پلن واقعاً قابل خرید است؛ پلن رایگان فقط ماهانه. */
+    /** Periods this plan can be bought for; the free plan is monthly only. */
     public function availablePeriods(): array
     {
         return $this->is_free ? [1] : self::PERIODS;
@@ -48,8 +49,9 @@ public function getFinalPriceAttribute(): int
     {
         $percent = self::activeCampaign() ? (config('seobot.campaign.discounts')[$this->slug][$months] ?? null) : null;
         $percent ??= match ($months) {
-            3 => $this->quarterly_discount_percentage,
+            3 => $this->quarterly_discount_percentage, // legacy 3-month purchases
             6 => $this->semiannual_discount_percentage,
+            12 => $this->annual_discount_percentage,
             default => $this->discount_percentage,
         };
 
@@ -82,7 +84,7 @@ public function getFinalPriceAttribute(): int
             'ends_at' => $end->toIso8601String(),
             'seconds_left' => (int) $now->diffInSeconds($end, true),
             'extended' => (bool) ($c['extended'] ?? false),
-            'months' => array_values(array_map('intval', $c['months'] ?? [3, 6])), // مدت‌هایی که بنر معرفی می‌کند
+            'months' => array_values(array_map('intval', $c['months'] ?? [12, 6])), // periods the banner highlights
             'code' => once(fn () => self::campaignCode($c['code'] ?? null)),
         ];
     }
@@ -102,13 +104,13 @@ public function getFinalPriceAttribute(): int
         ];
     }
 
-    /** قیمت خام کل دوره (قبل از تخفیف) */
+    /** Full-period price before the period discount (integer cents). */
     public function originalPriceFor(int $months): int
     {
         return (int) $this->price * $months;
     }
 
-    /** قیمت نهایی کل دوره، با تخفیف همان دوره */
+    /** Final full-period price after that period's discount (integer cents). */
     public function priceFor(int $months): int
     {
         $original = $this->originalPriceFor($months);
@@ -116,7 +118,7 @@ public function getFinalPriceAttribute(): int
         return (int) max(0, round($original - $original * $this->discountPercentFor($months) / 100));
     }
 
-    /** کریدیت کل دوره: کریدیت ماهانه‌ی پلن × تعداد ماه */
+    /** Credit for the whole period: the plan's monthly credit × months. */
     public function creditFor(int $months): float
     {
         return (float) $this->credit * $months;

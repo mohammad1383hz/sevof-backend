@@ -62,7 +62,7 @@ class CustomerHealthReport
         $byUser = $payments->groupBy('user_id');
         $firstAt = $byUser->map(fn ($g) => Carbon::parse($g->first()->created_at));
         $repeat = $byUser->filter(fn ($g) => $g->count() > 1);
-        $plusPlan = DB::table('plans')->where('slug', 'pro plus')->value('id');
+        $plusPlan = DB::table('plans')->where('slug', 'pro')->value('id'); // Sevof's single paid plan
 
         // ماه‌های شمسی اخیر: درآمد، مشتری جدید، خرید دوباره
         $months = collect(range(5, 0))->map(fn ($i) => $i ? Jalalian::now()->subMonths($i) : Jalalian::now())

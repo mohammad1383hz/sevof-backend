@@ -172,7 +172,7 @@ class SubscriptionService
         return $subscription;
     }
 
-    /** مدت نامعتبر یا مدتِ غیرمجاز برای این پلن (مثلاً رایگان ۳ ماهه) → ماهانه */
+    /** An unknown period, or one this plan can't be bought for (e.g. a 6-month free plan), falls back to monthly. */
     public function normalizePeriod(Plan $plan, ?int $periodMonths): int
     {
         return in_array($periodMonths, $plan->availablePeriods(), true) ? $periodMonths : 1;
@@ -183,6 +183,11 @@ class SubscriptionService
         $days = $plan->is_free
             ? config('seobot.subscription.default_subscription_days', 30)
             : config('seobot.subscription.paid_subscription_days', 30);
+
+        // Whole years run a full calendar year (365 days), not 12 × 30.
+        if ($periodMonths >= 12 && $periodMonths % 12 === 0) {
+            return 365 * intdiv($periodMonths, 12);
+        }
 
         return (int) $days * $periodMonths;
     }

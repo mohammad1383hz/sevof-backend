@@ -115,7 +115,7 @@ class DiscountService
             return null;
         }
 
-        // period_months = کمترین مدت مجاز؛ مثلاً 3 یعنی خرید ۳ و ۶ ماهه، 6 یعنی فقط ۶ ماهه
+        // period_months = shortest period the code works for: 6 means 6- and 12-month purchases, 12 yearly only
         if ($discount->period_months !== null && $periodMonths < $discount->period_months) {
             return null;
         }

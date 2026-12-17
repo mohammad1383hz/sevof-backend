@@ -40,7 +40,10 @@ Commands: `php artisan serve`, `php artisan horizon`, `php artisan schedule:work
   Stripe redirects to `{FRONT_URL}/payment/result?session_id=…` → front calls `POST /payments/stripe/confirm`;
   the webhook `POST /payments/stripe/webhook` does the same. `StripeService::fulfill()` is idempotent (row lock),
   checks amount + currency, then `SubscriptionService::purchaseSubscription()` (activate now, or queue behind an
-  active paid plan). Plans are one-time purchases of 1/3/6 months, not recurring Stripe subscriptions.
+  active paid plan). Plans are one-time purchases of 1, 6 or 12 months (12 months = 365 days), not recurring Stripe subscriptions.
+  Sevof sells a single paid plan, `pro` ("Sevof Pro", migration `2026_12_17_000002_sevof_single_pro_plan`): $45/month,
+  3,000 credits and 30 articles a month (one article a day, budgeted at 100 credits each); 6 months −20% ($36/mo),
+  12 months −40% ($27/mo). Credits and articles scale with the months bought. The free plan is the trial.
   Plan `price` is integer cents; `PlanResource` exposes `currency`.
   Credits: `TokenUsageService` converts AI cost (USD × `USD_MULTIPLIER`) into credits at `seobot.credit_value_usd`
   (default $0.01 per credit). Set plan `credit` values in those units.

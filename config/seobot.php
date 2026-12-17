@@ -100,7 +100,7 @@ return [
         'free_article_limit' => (int) env('SEOBOT_FREE_ARTICLE_LIMIT', 5),
         'default_subscription_days' => (int) env('SEOBOT_DEFAULT_SUBSCRIPTION_DAYS', 30),
         'paid_subscription_days' => (int) env('SEOBOT_PAID_SUBSCRIPTION_DAYS', 30),
-        // پلن پولی چند مقاله بیشتر از عدد اعلام‌شده (به ازای هر ماه) بسته می‌شود؛ مثلاً پرو پلاس ۲۲ → ۲۶
+        // Paid plans allow a few articles more than advertised per month (e.g. Pro: 30 → 34) for retries
         'article_limit_grace' => (int) env('SEOBOT_ARTICLE_LIMIT_GRACE', 4),
     ],
 
@@ -114,7 +114,7 @@ return [
         // true = rolling daily countdown: ends_at is ignored and the sale always ends at midnight today
         'daily' => (bool) env('SEVOF_SALE_DAILY', false),
         'extended' => (bool) env('SEVOF_SALE_EXTENDED', false), // "extended, last chance" banner
-        'months' => [6, 3], // periods the banner highlights
+        'months' => [12, 6], // periods the banner highlights
         // public discount code shown on the sale banner (a row in discounts), optional
         'code' => env('SEVOF_SALE_CODE'),
         // percent off the plan's base price per slug and period (months); outside the sale the plans table applies
