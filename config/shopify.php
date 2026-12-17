@@ -12,7 +12,10 @@ return [
     'client_secret' => env('SHOPIFY_CLIENT_SECRET'),
     'api_version' => env('SHOPIFY_API_VERSION', '2026-10'),
 
-    // Blog articles + product SEO + uploading article images to Shopify Files.
+    // content: blog articles, pages and their SEO metafields (articles, past articles, SEO Doctor);
+    // products: products and collections (product SEO, category SEO, catalog sync);
+    // files: article images uploaded to Shopify Files and image alt texts.
+    // Changing this list makes merchants approve the app again on their next install.
     'scopes' => env('SHOPIFY_SCOPES', 'read_content,write_content,read_products,write_products,read_files,write_files'),
 
     'redirect_uri' => env('SHOPIFY_REDIRECT_URI', rtrim((string) env('APP_URL'), '/').'/api/v1/shopify/callback'),
