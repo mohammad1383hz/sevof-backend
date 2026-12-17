@@ -1,4 +1,4 @@
-
+<?php
 namespace App\Jobs\wp;
 
 use App\Models\Article;

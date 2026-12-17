@@ -84,7 +84,7 @@ class ProductArticleWriterService
     protected const HEADINGS = [
         'introduction' => 'مقدمه',
         'comparison' => 'جدول مقایسه سریع محصولات',
-        'faq' => 'سوالات متداول',
+        'faq' => 'FAQ',
         'conclusion' => 'جمع‌بندی',
     ];
 

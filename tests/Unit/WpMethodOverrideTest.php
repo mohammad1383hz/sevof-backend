@@ -24,6 +24,7 @@ class WpMethodOverrideTest extends TestCase
             'api_key' => 'k', 'client_id' => 'c', 'client_secret' => 's',
         ]);
 
+        config(['wordpress_agent.outbound_ip' => '203.0.113.7']);
         $result = app(ArticlePublishService::class)->signedRequest($connection, 'PUT', '/index.php?rest_route=/sevof-connector/v1/products/5', ['tags' => ['a']], 'sevof-connector/v1/products/5');
 
         $this->assertTrue($result['ok']);
@@ -42,9 +43,10 @@ class WpMethodOverrideTest extends TestCase
             'api_key' => 'k', 'client_id' => 'c', 'client_secret' => 's',
         ]);
 
+        config(['wordpress_agent.outbound_ip' => '203.0.113.7']);
         $result = app(ArticlePublishService::class)->signedRequest($connection, 'PUT', '/index.php?rest_route=/sevof-connector/v1/products/5', ['tags' => ['a']], 'sevof-connector/v1/products/5');
 
         $this->assertFalse($result['ok']);
-        $this->assertStringContainsString('195.248.240.173', $result['message']);
+        $this->assertStringContainsString('203.0.113.7', $result['message']);
     }
 }

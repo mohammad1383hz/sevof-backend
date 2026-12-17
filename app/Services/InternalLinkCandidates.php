@@ -11,7 +11,7 @@ use Illuminate\Support\Collection;
 
 /**
  * صفحه‌هایی از همین سایت که مقاله‌ی در حال به‌روزرسانی می‌تواند به آن‌ها لینک بدهد:
- * مقاله‌ها و مقاله‌های محصول منتشرشده‌ی یوتیکس + پست‌های خود سایت.
+ * مقاله‌ها و مقاله‌های محصول منتشرشده‌ی Sevof + پست‌های خود سایت.
  * فهرست کوتاه با تطابق واژگانی ساخته می‌شود؛ انتخاب معنایی و جای لینک با AI است و کد دوباره بررسی‌اش می‌کند.
  */
 class InternalLinkCandidates
@@ -20,7 +20,7 @@ class InternalLinkCandidates
 
     protected const MIN_SCORE = 2;
 
-    /** مقاله‌ی یوتیکس که در این مدت منتشر شده «تازه» است و کمی اولویت می‌گیرد. */
+    /** مقاله‌ی Sevof که در این مدت منتشر شده «تازه» است و کمی اولویت می‌گیرد. */
     protected const FRESH_DAYS = 120;
 
     public function __construct(protected RelatedArticleLinkService $text) {}
@@ -51,7 +51,7 @@ class InternalLinkCandidates
                 // صفحه‌ی رتبه‌ی ۴ تا ۲۰ بیشترین سود را از لینک داخلی می‌برد (فقط اگر خودش مرتبط باشد)
                 $position = $metrics->get($p['hash'])['position'] ?? null;
                 // صفحه‌ی یتیم (هیچ پستی به آن لینک نداده) را گوگل کم می‌بیند؛ لینک به آن بیشترین اثر را دارد.
-                // مقاله‌های خود یوتیکس بیشتر از همه یتیم می‌مانند (تازه‌اند و هیچ پست قدیمی به‌شان لینک نداده).
+                // مقاله‌های خود Sevof بیشتر از همه یتیم می‌مانند (تازه‌اند و هیچ پست قدیمی به‌شان لینک نداده).
                 $orphan = $linkedTo !== null && ! $linkedTo->has($p['hash']);
                 $boost = ($p['fresh'] ? 1 : 0) + ($position !== null && $position >= 4 && $position <= 20 ? 1 : 0) + ($orphan ? 2 : 0);
 
@@ -72,7 +72,7 @@ class InternalLinkCandidates
 
     /**
      * صفحه‌هایی که دست‌کم یک پست سایت به آن‌ها لینک داده (از بررسی ذخیره‌شده‌ی متن پست‌ها)؛ null اگر هنوز پستی بررسی نشده.
-     * shortcut: لینک‌های داخل مقاله‌های یوتیکس و منوها حساب نمی‌شوند؛ اگر یتیم اشتباه زیاد شد، آن‌ها هم خوانده شوند.
+     * shortcut: لینک‌های داخل مقاله‌های Sevof و منوها حساب نمی‌شوند؛ اگر یتیم اشتباه زیاد شد، آن‌ها هم خوانده شوند.
      *
      * @return Collection<string, bool>|null
      */
@@ -114,7 +114,7 @@ class InternalLinkCandidates
             ->get(['title', 'url', 'categories', 'tags'])
             ->map(fn (WordpressArticle $p) => $this->page($p->url, (string) $p->title, 'post', false, collect([...(array) $p->categories, ...(array) $p->tags])->pluck('name')->implode(' ')));
 
-        // یک صفحه با چند منبع: نسخه‌ی یوتیکس (اطلاعات کامل‌تر) نگه داشته می‌شود
+        // یک صفحه با چند منبع: نسخه‌ی Sevof (اطلاعات کامل‌تر) نگه داشته می‌شود
         return $sevof->concat($products)->concat($posts)
             ->filter(fn ($p) => $p !== null)
             ->unique('hash')

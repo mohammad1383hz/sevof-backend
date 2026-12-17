@@ -130,7 +130,7 @@ class SearchConsoleInsightsController extends Controller
             'changed_section_count' => count($changedIds),
             // لینک‌های داخلی تازه: متن لینک، صفحه‌ی مقصد و شماره‌ی تغییری که در آن نشسته
             'links' => collect($articleRefresh->after['links'] ?? [])->map(fn (array $l) => array_intersect_key($l, array_flip(['n', 'anchor', 'url', 'title', 'kind', 'section'])))->values(),
-            // مقاله‌ی یوتیکس Markdown است؛ پست قدیمی سایت HTML خام وردپرس
+            // مقاله‌ی Sevof Markdown است؛ پست قدیمی سایت HTML خام وردپرس
             'format' => $articleRefresh->source === ArticleRefresh::SOURCE_WP_POST ? 'html' : 'markdown',
             // کل مقاله به ترتیب، برای نمایش یکجا: بخش تغییرکرده با پاراگراف‌های برجسته (display)
             'document' => $this->document($articleRefresh),
@@ -141,10 +141,10 @@ class SearchConsoleInsightsController extends Controller
                 ->when(isset($articleRefresh->after['meta']['title']), fn ($edits) => $edits->push([
                     'n' => (int) $edits->max('n') + 1,
                     'action' => 'replace',
-                    'why' => 'سال عنوان مقاله به سال جاری به‌روز شد.',
+                    'why' => 'The year in the article title was updated to the current year.',
                     'before' => $articleRefresh->before['meta']['title'] ?? null,
                     'after' => $articleRefresh->after['meta']['title'],
-                    'section' => 'عنوان مقاله',
+                    'section' => 'Article title',
                 ])),
         ]]);
     }

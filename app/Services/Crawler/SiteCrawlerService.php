@@ -115,7 +115,7 @@ class SiteCrawlerService
             $start = $this->fetchPage($baseUrl, $userAgent, $timeout);
             $target = self::metaRefreshTarget((string) ($start['body'] ?? ''), $baseUrl);
             if ($target !== null) {
-                Log::info('[Crawler] صفحه‌ی اصلی به آدرس دیگری refresh می‌شود؛ خزش از آن', ['from' => $baseUrl, 'to' => $target]);
+                Log::info('[Crawler] home page refreshes to another address; crawling from there', ['from' => $baseUrl, 'to' => $target]);
                 $baseUrl = $target;
             }
         } catch (Throwable $e) {
@@ -202,8 +202,8 @@ class SiteCrawlerService
 
         // صفحه‌های خالی (مثل «Redirecting...») بدون منو: AI حوزه را از اسم دامنه حدس می‌زد (farmaniangallery → گالری هنری)
         if ($this->navigationTree === null && collect($pages)->every(fn ($p) => $p['content'] === '' && $p['headings'] === [])) {
-            Log::error('[Crawler] صفحه‌ها بدون محتوا و منو بودند', ['base_url' => $baseUrl, 'titles' => array_column($pages, 'title')]);
-            throw new RuntimeException('محتوای سایت قابل خواندن نبود (صفحه‌ها خالی یا در حال ریدایرکت بودند). چند دقیقه بعد دوباره تلاش کنید.');
+            Log::error('[Crawler] pages had no content or menu', ['base_url' => $baseUrl, 'titles' => array_column($pages, 'title')]);
+            throw new RuntimeException('The site content could not be read (pages were empty or redirecting). Try again in a few minutes.');
         }
 
         Log::info('[Crawler] کراول تمام شد', [

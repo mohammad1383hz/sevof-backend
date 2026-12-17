@@ -41,7 +41,7 @@ class ArticleIndexingService
      */
     public function syncSubjects(Site $site): int
     {
-        // مقاله‌ای که یوتیکس پیش‌نویس فرستاده و کاربر بعداً در خود وردپرس منتشرش کرده، پیش ما «draft» می‌ماند؛
+        // مقاله‌ای که Sevof پیش‌نویس فرستاده و کاربر بعداً در خود وردپرس منتشرش کرده، پیش ما «draft» می‌ماند؛
         // ولی در پست‌های منتشرشده‌ی سایت (site_wordpress_articles) هست، پس آدرس و تاریخ انتشار از همان‌جا.
         $wpPublished = WordpressArticle::where('site_id', $site->id)->whereNotNull('url')
             ->get(['wp_post_id', 'url', 'published_at'])

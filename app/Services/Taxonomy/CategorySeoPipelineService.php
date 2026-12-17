@@ -19,7 +19,7 @@ use Throwable;
  */
 class CategorySeoPipelineService
 {
-    private const NO_CREDIT = 'کریدیت باقی‌مانده‌ی اشتراک شما کافی نیست.';
+    private const NO_CREDIT = 'Your plan does not have enough credits left.';
 
     public function __construct(
         protected CategorySeoContentGenerator $generator,
@@ -36,14 +36,14 @@ class CategorySeoPipelineService
         $user = $items->isEmpty() ? null : User::find($items->first()->site->user_id);
 
         if (! $user) {
-            $this->failAll($optimizationIds, new \RuntimeException('کاربر این سایت پیدا نشد.'));
+            $this->failAll($optimizationIds, new \RuntimeException('The owner of this site was not found.'));
 
             return;
         }
 
         foreach ($items as $item) {
             if (! $item->term) {
-                $item->update(['status' => TaxonomySeoOptimization::STATUS_FAILED, 'error' => 'این دسته‌بندی دیگر روی سایت نیست.']);
+                $item->update(['status' => TaxonomySeoOptimization::STATUS_FAILED, 'error' => 'This category is no longer on the site.']);
 
                 continue;
             }
@@ -73,7 +73,7 @@ class CategorySeoPipelineService
                     'error' => null,
                 ]);
             } catch (Throwable $e) {
-                Log::warning('[CategorySeo] نوشتن متن دسته‌بندی ناموفق بود', [
+                Log::warning('[CategorySeo] writing category content failed', [
                     'optimization_id' => $item->id,
                     'error' => $e->getMessage(),
                 ]);
@@ -208,7 +208,7 @@ class CategorySeoPipelineService
 
     protected function failAll(array $ids, Throwable $e): void
     {
-        Log::warning('[CategorySeo] اجرای فلو ناموفق بود', ['error' => $e->getMessage()]);
+        Log::warning('[CategorySeo] pipeline run failed', ['error' => $e->getMessage()]);
 
         TaxonomySeoOptimization::whereIn('id', $ids)->update([
             'status' => TaxonomySeoOptimization::STATUS_FAILED,

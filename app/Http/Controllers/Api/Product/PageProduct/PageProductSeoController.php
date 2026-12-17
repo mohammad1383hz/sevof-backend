@@ -542,7 +542,7 @@ class PageProductSeoController extends Controller
         $customPrompt = trim((string) ($validated['custom_prompt'] ?? '')) ?: null;
 
         if ($customPrompt !== null && count($productIds) !== 1) {
-            return response()->json(['message' => 'دستور دلخواه فقط وقتی یک محصول انتخاب شده قابل استفاده است.'], 422);
+            return response()->json(['message' => 'Custom instructions can only be used when a single product is selected.'], 422);
         }
 
         if (SiteProduct::where('site_id', $site->id)->whereIn('id', $productIds)->count() !== count($productIds)) {
@@ -630,6 +630,54 @@ class PageProductSeoController extends Controller
     ];
 
     /** @param list<int> $productIds  @return list<int> */
+    /** Retry a product whose processing failed (the same row goes back to the queue). */
+    public function retry(Request $request, Site $site, PageProductSeoOptimization $optimization, SubscriptionService $subscriptionService): JsonResponse
+    {
+        $this->authorizeSiteAccess($request, $site);
+        abort_if($optimization->site_id !== $site->id, 404);
+
+        if ($optimization->status !== PageProductSeoOptimization::STATUS_FAILED) {
+            return response()->json(['message' => 'Only failed items can be retried.'], 422);
+        }
+
+        if (! $subscriptionService->getActiveSubscription($request->user())) {
+            return response()->json(['message' => 'No active plan was found for you.'], 402);
+        }
+
+        if (! $subscriptionService->hasAvailableCredit($request->user())) {
+            return response()->json(['message' => 'Your plan does not have enough credits left.'], 402);
+        }
+
+        // a failed row was not counted against the free quota; a retry uses one unit
+        $limits = $this->limits($request, $subscriptionService);
+
+        if ($limits['is_free'] && $limits['remaining'] < 1) {
+            return response()->json([
+                'message' => "You have used your free quota ({$limits['free_limit']} products). Upgrade to a paid plan to optimize more products.",
+                'code' => 'free_limit_reached',
+                'limits' => $limits,
+            ], 402);
+        }
+
+        if ($this->openProductIds($site, [(int) $optimization->site_product_id]) !== []) {
+            return response()->json([
+                'message' => 'This product is already being processed or waiting for review in the results list.',
+                'code' => 'already_in_progress',
+            ], 422);
+        }
+
+        $optimization->update([
+            'status' => PageProductSeoOptimization::STATUS_PENDING,
+            'error' => null,
+            'missing_fields' => null,
+            'result' => null,
+        ]);
+
+        RunPageProductSeoPipelineJob::dispatch([$optimization->id]);
+
+        return response()->json(['message' => 'Processing has started again.'], 202);
+    }
+
     protected function openProductIds(Site $site, array $productIds): array
     {
         $this->failStale($site);
@@ -683,7 +731,7 @@ class PageProductSeoController extends Controller
             ->where('updated_at', '<', now()->subMinutes(15))
             ->update([
                 'wp_sync_status' => 'failed',
-                'publish_error' => 'ارسال به سایت نیمه‌کاره ماند. لطفاً دوباره ارسال کنید.',
+                'publish_error' => 'Sending to the site did not finish. Please send it again.',
                 'updated_at' => now(),
             ]);
     }

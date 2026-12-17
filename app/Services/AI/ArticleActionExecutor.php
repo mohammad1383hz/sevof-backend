@@ -86,7 +86,7 @@ class ArticleActionExecutor
         $user = $article->site->user;
 
         if (! app(SubscriptionService::class)->hasAvailableCredit($user)) {
-            return ['type' => $type, 'ok' => false, 'error' => 'برای ساخت تصویر اشتراک فعال با کریدیت کافی لازم است.'];
+            return ['type' => $type, 'ok' => false, 'error' => 'Generating an image needs an active plan with enough credits.'];
         }
 
         $request = Request::create('/', 'POST', $input);
@@ -104,7 +104,7 @@ class ArticleActionExecutor
 
         $ok = $response->getStatusCode() < 300;
 
-        return ['type' => $type, 'ok' => $ok] + ($ok ? [] : ['error' => $response->getData(true)['message'] ?? 'تولید تصویر ناموفق بود.']);
+        return ['type' => $type, 'ok' => $ok] + ($ok ? [] : ['error' => $response->getData(true)['message'] ?? 'Image generation failed.']);
     }
 
     /** تصویر تازه بعد از یک بخش: آیتم گالری اضافه می‌شود و از همان مسیر تولید تصویر گالری ساخته می‌شود. */
@@ -114,7 +114,7 @@ class ArticleActionExecutor
             ?? $article->sections()->orderBy('position')->first();
 
         if (! $section) {
-            return ['type' => 'ADD_IMAGE', 'ok' => false, 'error' => 'بخشی برای قرار دادن تصویر پیدا نشد.'];
+            return ['type' => 'ADD_IMAGE', 'ok' => false, 'error' => 'No section was found to place the image in.'];
         }
 
         $gallery = is_array($article->image_gallery) ? array_values($article->image_gallery) : [];

@@ -7,7 +7,7 @@ use App\Models\Site;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
-/** همان کلمات کلیدی دلخواه افزونه، از پنل یوتیکس (بخش اتوماسیون). */
+/** همان کلمات کلیدی دلخواه افزونه، از پنل Sevof (بخش اتوماسیون). */
 class SiteManualKeywordController extends AgentKeywordController
 {
     // پارامترهای مسیر به ترتیب می‌آیند؛ اینجا اولی {site} است، بعد {keyword}
@@ -21,7 +21,7 @@ class SiteManualKeywordController extends AgentKeywordController
         $site = $request->route('site');
         $site = $site instanceof Site ? $site : (new Site)->resolveRouteBinding($site);
 
-        abort_if(! $site || $site->user_id !== $request->user()->id, 403, 'دسترسی مجاز نیست.');
+        abort_if(! $site || $site->user_id !== $request->user()->id, 403, 'Access denied.');
 
         return $site;
     }

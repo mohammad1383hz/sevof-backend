@@ -19,8 +19,8 @@ class SeobotApiTest extends TestCase
         Bus::fake();
 
         $user = User::factory()->create([
-            'phone' => '09121111111',
-            'phone_verified_at' => now(),
+            'email' => 'owner@example.com',
+            'email_verified_at' => now(),
         ]);
 
         $token = $user->createToken('test')->plainTextToken;

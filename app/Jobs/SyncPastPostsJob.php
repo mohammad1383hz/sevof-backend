@@ -50,7 +50,7 @@ class SyncPastPostsJob implements ShouldQueue
         if ($connection && in_array($connection->past_posts_sync_status, ['queued', 'syncing'], true)) {
             $connection->update([
                 'past_posts_sync_status' => 'failed',
-                'past_posts_sync_error' => \Illuminate\Support\Str::limit($e?->getMessage() ?: 'خواندن مقاله‌ها نیمه‌کاره ماند.', 1000),
+                'past_posts_sync_error' => \Illuminate\Support\Str::limit($e?->getMessage() ?: 'Reading the articles did not finish.', 1000),
             ]);
         }
     }

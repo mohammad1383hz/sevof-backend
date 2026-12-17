@@ -35,7 +35,7 @@ class ContentChatAssistantController extends Controller
         ArticleActionExecutor $executor,
         SubscriptionService $subscriptions,
     ): JsonResponse {
-        abort_if($site->user_id !== $request->user()->id, 403, 'دسترسی مجاز نیست.');
+        abort_if($site->user_id !== $request->user()->id, 403, 'Access denied.');
 
         $data = $request->validate([
             'message' => ['required', 'string', 'max:4000'],
@@ -45,7 +45,7 @@ class ContentChatAssistantController extends Controller
         ]);
 
         if (! $subscriptions->hasAvailableCredit($request->user())) {
-            return response()->json(['code' => 'insufficient_credit', 'message' => 'اشتراک فعالی ندارید یا کریدیت کافی نیست. لطفاً اشتراک خود را تمدید کنید.'], 402);
+            return response()->json(['code' => 'insufficient_credit', 'message' => 'You do not have an active plan or enough credits. Please renew your plan.'], 402);
         }
 
         app()->bind('current_ai_user', fn () => $request->user());
@@ -92,7 +92,7 @@ class ContentChatAssistantController extends Controller
         } catch (Throwable $e) {
             report($e);
 
-            return response()->json(['message' => 'پردازش پیام با خطا مواجه شد. دوباره امتحان کن.'], 500);
+            return response()->json(['message' => 'Something went wrong while processing the message. Please try again.'], 500);
         }
 
         $intent = in_array($decision['intent'] ?? null, self::INTENTS, true) ? $decision['intent'] : 'chat';
@@ -104,7 +104,7 @@ class ContentChatAssistantController extends Controller
         }
 
         if ($intent === 'article_edit' && ! $article) {
-            return response()->json(['intent' => 'chat', 'reply' => $reply ?: 'منظورت کدام مقاله است؟ عنوانش را بنویس.']);
+            return response()->json(['intent' => 'chat', 'reply' => $reply ?: 'Which article do you mean? Please type its title.']);
         }
 
         if ($article) {
@@ -117,7 +117,7 @@ class ContentChatAssistantController extends Controller
             } catch (Throwable $e) {
                 report($e);
 
-                return response()->json(['message' => 'تغییر مقاله با خطا مواجه شد. دوباره امتحان کن.'], 500);
+                return response()->json(['message' => 'Changing the article failed. Please try again.'], 500);
             }
 
             $failed = collect($results)->where('ok', false)->pluck('error')->filter()->unique();
@@ -127,7 +127,7 @@ class ContentChatAssistantController extends Controller
 
             return response()->json([
                 'intent' => 'article_edit',
-                'reply' => $failed->isNotEmpty() ? 'انجام نشد: '.$failed->implode(' ') : $plan['reply'],
+                'reply' => $failed->isNotEmpty() ? 'Not done: '.$failed->implode(' ') : $plan['reply'],
                 'article' => ['id' => $article->token ?? $article->id, 'title' => $article->title],
                 'actions' => $results,
             ]);
@@ -144,14 +144,14 @@ class ContentChatAssistantController extends Controller
         $picked = $ideas->firstWhere('id', (int) ($decision['idea_id'] ?? 0));
 
         if (! $picked && $topic === '') {
-            return response()->json(['intent' => 'chat', 'reply' => 'درباره‌ی چه موضوعی مقاله بنویسم؟ موضوع یا عنوان مقاله را دقیق بنویس.']);
+            return response()->json(['intent' => 'chat', 'reply' => 'What topic should the article be about? Please type the topic or title.']);
         }
 
         $idea = $picked ? ArticleIdea::find($picked->id) : $this->ideaFromChat($site, $topic, $instructions);
 
         return response()->json([
             'intent' => 'write_article',
-            'reply' => "موضوع مقاله: «{$idea->title}»\nتنظیمات تولید مقاله باز شد؛ با تأیید آن، بریف، ساختار و متن کامل مقاله ساخته می‌شود.",
+            'reply' => "Article topic: \"{$idea->title}\"\nThe article settings are open; once you confirm, the brief, outline and full article are created.",
             'idea' => new ArticleIdeaResource($idea->load(['article', 'relatedLinks'])),
             'instructions' => $instructions !== '' ? $instructions : null,
         ]);
@@ -178,7 +178,7 @@ class ContentChatAssistantController extends Controller
     }
 
     private const SYSTEM = <<<'PROMPT'
-تو دستیار سئو و محتوای «یوتیکس» برای همین سایت هستی. تو مقاله را در گفتگو نمی‌نویسی؛ یوتیکس خودش مقاله را با بریف، ساختار، تصویر و انتشار در سایت تولید می‌کند. پیام کاربر را (با توجه به گفتگوی قبلی) بخوان و دقیقاً یکی از intentها را انتخاب کن:
+تو دستیار سئو و محتوای «Sevof» برای همین سایت هستی. تو مقاله را در گفتگو نمی‌نویسی؛ Sevof خودش مقاله را با بریف، ساختار، تصویر و انتشار در سایت تولید می‌کند. پیام کاربر را (با توجه به گفتگوی قبلی) بخوان و دقیقاً یکی از intentها را انتخاب کن:
 - write_article: کاربر می‌خواهد درباره‌ی موضوع مشخصی مقاله نوشته یا تولید شود؛ مثلاً «درباره‌ی X مقاله بنویس»، «این مقاله را تولید کن»، «برای موضوع دوم مقاله بساز»، یا «بنویس»، «بفرست»، «کامل بنویس» در ادامه‌ی گفتگویی که موضوع مقاله در آن معلوم است. اگر منظور یکی از «موضوع‌های پیشنهادی آماده» است، idea_id را همان بگذار و topic را null. وگرنه topic = عنوان دقیق و سئوپسند مقاله به زبان سایت، دقیقاً بر اساس موضوع خود کاربر (معنی را تغییر نده و موضوع دیگری نساز). instructions = همه‌ی خواسته‌های کاربر درباره‌ی همین مقاله در کل گفتگو، کوتاه و فهرست‌وار: بخش‌ها و نکاتی که باید پوشش دهد، نام‌های مشخص (مثلاً هتل‌ها یا محصولات)، لینک منابع عیناً و کامل، لحن، طول؛ اگر چیزی نگفته null. reply خالی.
 - ideas: کاربر موضوع، ایده یا پیشنهاد مقاله‌ی تازه می‌خواهد (مثلاً «موضوع مقاله بده»، «چی بنویسم»، «ایده‌ی ترند»)، یا مقاله می‌خواهد ولی موضوعش معلوم نیست (مثلاً «یک مقاله برایم بنویس»). reply خالی بگذار.
 - competitor_gap: کاربر بررسی رقبا یا شکاف محتوایی با رقبا را می‌خواهد. reply خالی بگذار.

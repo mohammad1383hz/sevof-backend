@@ -237,7 +237,7 @@ class SiteProductRefreshService extends SiteProductService
             }
         }
 
-        // قیمت/موجودی و نام محصول (نامی که در سایت عوض شده باید در فهرست یوتیکس هم عوض شود)؛ متن ساخته‌شده دست نمی‌خورد
+        // قیمت/موجودی و نام محصول (نامی که در سایت عوض شده باید در فهرست Sevof هم عوض شود)؛ متن ساخته‌شده دست نمی‌خورد
         $updateColumns = ['name', 'price', 'regular_price', 'sale_price', 'currency', 'stock_status', 'updated_at'];
 
         foreach (array_chunk($updates, self::UPSERT_CHUNK) as $chunk) {
@@ -415,7 +415,7 @@ class SiteProductRefreshService extends SiteProductService
                         $changes['price'] = $price;
                     }
 
-                    // نام عوض‌شده در سایت باید در فهرست یوتیکس هم عوض شود
+                    // نام عوض‌شده در سایت باید در فهرست Sevof هم عوض شود
                     if ($name !== null && $name !== '' && $name !== (string) $row->name) {
                         $changes['name'] = $name;
                     }

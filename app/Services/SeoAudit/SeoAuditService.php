@@ -47,7 +47,7 @@ class SeoAuditService
 
     public const BOT_WALL_STOP = 3;
 
-    public const BOT_WALL_ERROR = 'فایروال یا سرویس ضد DDoS سایت به‌جای صفحه‌ها یک صفحه‌ی موقت («Redirecting...») یا خطای محدودیت (418/429) به اسکنر یوتیکس می‌دهد و هیچ صفحه‌ی واقعی‌ای خوانده نشد. در تنظیمات فایروال یا پنل هاست، اسکنر یوتیکس (SevofAuditBot) را مجاز کنید و دوباره اسکن بزنید؛ برای آی‌پی سرور با پشتیبانی تماس بگیرید.';
+    public const BOT_WALL_ERROR = 'The site\'s firewall or anti-DDoS service returns a temporary page ("Redirecting...") or a rate-limit error (418/429) to the Sevof scanner instead of the pages, so no real page could be read. Allow the Sevof scanner (SevofAuditBot) in your firewall or hosting panel and scan again; contact support for the server IP.';
 
     /**
      * کوکی‌هایی که هر میزبان داده (دیوار ضدربات آروان‌کلاد و مانند آن)؛ مثل مرورگر و گوگل‌بات
@@ -98,7 +98,7 @@ class SeoAuditService
     public function expireIfStale(?SeoAudit $audit): ?SeoAudit
     {
         if ($audit && $audit->isRunning() && $audit->updated_at?->lt(now()->subMinutes(self::STALE_MINUTES))) {
-            $audit->update(['status' => SeoAudit::STATUS_FAILED, 'error' => 'اسکن متوقف شد و ادامه پیدا نکرد؛ دوباره اسکن کنید.', 'finished_at' => now()]);
+            $audit->update(['status' => SeoAudit::STATUS_FAILED, 'error' => 'The scan stopped and did not resume; please scan again.', 'finished_at' => now()]);
         }
 
         return $audit;
@@ -150,7 +150,7 @@ class SeoAuditService
         }
 
         if ($audit->status === SeoAudit::STATUS_QUEUED || $audit->pages_crawled === 0) {
-            $audit->update(['status' => SeoAudit::STATUS_FAILED, 'error' => 'اسکن را لغو کردید.', 'finished_at' => now()]);
+            $audit->update(['status' => SeoAudit::STATUS_FAILED, 'error' => 'You cancelled the scan.', 'finished_at' => now()]);
 
             return $audit;
         }
@@ -192,7 +192,7 @@ class SeoAuditService
         $parts = parse_url($url);
 
         if (! is_array($parts) || empty($parts['host'])) {
-            throw new RuntimeException('آدرس سایت معتبر نیست.');
+            throw new RuntimeException('The site address is not valid.');
         }
 
         return strtolower($parts['scheme']).'://'.strtolower($parts['host']).'/';
@@ -208,11 +208,11 @@ class SeoAuditService
         $start = $this->fetch($audit->start_url);
 
         if (($start['error'] ?? null) === self::BLOCKED) {
-            throw new RuntimeException('آدرس این سایت پیدا نشد یا به یک شبکه‌ی داخلی اشاره می‌کند؛ فقط سایت‌های عمومی اینترنت اسکن می‌شوند.');
+            throw new RuntimeException('This site address could not be resolved or points to a private network; only public websites can be scanned.');
         }
 
         if ($start['status'] === 0) {
-            throw new RuntimeException('سایت باز نشد: '.($start['error'] ?? 'پاسخی دریافت نشد').'. اگر سایت فایروال یا محدودیت کشور دارد، دسترسی ربات یوتیکس را باز کنید.');
+            throw new RuntimeException('The site did not open: '.($start['error'] ?? 'no response').'. If the site has a firewall or country restrictions, allow the Sevof bot.');
         }
 
         // اگر صفحه‌ی اصلی به میزبان دیگری (مثلاً www) می‌رود، همان مبدأ کراول است
@@ -1169,7 +1169,7 @@ class SeoAuditService
 
     /**
      * پایه‌ای‌ترین ایرادها؛ همان‌هایی که باعث می‌شوند حتی اسم سایت در گوگل پیدا نشود.
-     * از صفحه‌ی اصلی کراول‌شده و (اگر افزونه‌ی یوتیکس ۱.۱۰ به بعد وصل است) از تنظیمات خود وردپرس.
+     * از صفحه‌ی اصلی کراول‌شده و (اگر افزونه‌ی Sevof ۱.۱۰ به بعد وصل است) از تنظیمات خود وردپرس.
      *
      * @return array<string, array>
      */
@@ -1221,7 +1221,7 @@ class SeoAuditService
         return $issues + $this->seoPluginConfigIssues((array) ($wp['seo_config'] ?? []));
     }
 
-    /** تنظیمات اشتباه یوآست/رنک مث (افزونه‌ی یوتیکس ۱.۱۴ به بعد)؛ فقط تشخیص، رفعش دستی است. */
+    /** تنظیمات اشتباه یوآست/رنک مث (افزونه‌ی Sevof ۱.۱۴ به بعد)؛ فقط تشخیص، رفعش دستی است. */
     public function seoPluginConfigIssues(array $config): array
     {
         $issues = [];
@@ -1346,7 +1346,7 @@ class SeoAuditService
             }
 
             if ($image['width'] && $result['width'] && $result['width'] > 400 && $result['width'] > 2 * $image['width']) {
-                $oversized[$image['src']] = $result['width'].'×'.$result['height'].' ← نمایش '.$image['width'].'px';
+                $oversized[$image['src']] = $result['width'].'×'.$result['height'].' → shown at '.$image['width'].'px';
             }
         }
 

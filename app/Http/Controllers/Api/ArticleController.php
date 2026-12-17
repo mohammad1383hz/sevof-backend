@@ -731,7 +731,7 @@ protected function normalizeImageUserPrompt(?string $value): ?string
             ->whereKeyNot($article->id)
             ->where('status', '!=', Article::STATUS_FAILED)
             ->exists()) {
-            return response()->json(['message' => 'برای همین موضوع مقاله‌ی دیگری ساخته شده؛ برای جلوگیری از مقاله‌ی تکراری، این مقاله دوباره تولید نمی‌شود.'], 409);
+            return response()->json(['message' => 'Another article was already created for this topic; to avoid a duplicate, this article will not be generated again.'], 409);
         }
 
         $article->update(['status' => Article::STATUS_PENDING, 'error_message' => null]);

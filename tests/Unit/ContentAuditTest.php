@@ -35,7 +35,7 @@ class ContentAuditTest extends TestCase
         // سال میلادی عنوان با سال میلادی جاری مقایسه می‌شود، نه شمسی
         $gregorian = ContentAudit::issues(null, 'Price of a built-in flash tank 2024', null, $now);
         $this->assertSame('outdated_year_title', $gregorian[0]['code']);
-        $this->assertStringContainsString('۲۰۲۶', $gregorian[0]['detail']);
+        $this->assertStringContainsString('2026', $gregorian[0]['detail']);
     }
 
     public function test_issues_drive_needs_update(): void

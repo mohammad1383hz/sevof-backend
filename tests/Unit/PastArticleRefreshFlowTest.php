@@ -161,7 +161,7 @@ class PastArticleRefreshFlowTest extends TestCase
         });
 
         DB::table('users')->insert(['id' => 1]);
-        DB::table('sites')->insert(['id' => 1, 'user_id' => 1, 'language' => 'fa', 'language_confidence' => 1]);
+        DB::table('sites')->insert(['id' => 1, 'user_id' => 1, 'language' => 'fa', 'language_confidence' => 90]);
         DB::table('site_wordpress_articles')->insert(['id' => 5, 'site_id' => 1, 'wp_post_id' => 77, 'title' => 'راهنمای گلدان', 'url' => 'https://shop.ir/pot', 'managed' => false, 'editable' => true]);
     }
 
@@ -289,7 +289,7 @@ class PastArticleRefreshFlowTest extends TestCase
             $service->generate($this->refresh());
             $this->fail('expected exception');
         } catch (\RuntimeException $e) {
-            $this->assertStringContainsString('المنتور', $e->getMessage());
+            $this->assertStringContainsString('Elementor', $e->getMessage());
         }
 
         $this->assertSame([], $this->chatCalls);
@@ -335,7 +335,7 @@ class PastArticleRefreshFlowTest extends TestCase
         $service->apply($refresh);
 
         $this->assertSame(ArticleRefresh::STATUS_READY, $refresh->fresh()->status);
-        $this->assertStringContainsString('در وردپرس ویرایش شده', $refresh->fresh()->error);
+        $this->assertStringContainsString('edited on the site', $refresh->fresh()->error);
     }
 
     public function test_new_faq_section_gets_schema_and_misplaced_h2_is_rejected(): void
@@ -376,7 +376,7 @@ class PastArticleRefreshFlowTest extends TestCase
     public function test_site_banner_goes_after_the_intro_and_reaches_the_plugin(): void
     {
         DB::table('banners')->insert(['id' => 9, 'site_id' => 1, 'status' => 'generated', 'html' => '<a href="https://shop.ir">خرید گلدان</a>', 'site_name' => 'گلدان‌شاپ']);
-        $this->pluginVersion = '1.14.0';
+        $this->pluginVersion = '1.0.0';
         $service = $this->service($this->remote(['seo' => ['plugin' => 'yoast', 'meta_title' => '', 'meta_description' => 'توضیح']]));
 
         // افزونه‌ی قدیمی نشانه‌ی بنر را نمی‌شناسد: بنری اضافه نمی‌شود
@@ -385,7 +385,7 @@ class PastArticleRefreshFlowTest extends TestCase
         $this->assertArrayNotHasKey('banner_id', (array) $old->fresh()->after);
         $old->update(['status' => ArticleRefresh::STATUS_DISCARDED]);
 
-        $this->pluginVersion = '1.15.0';
+        $this->pluginVersion = '1.1.0';
         $this->chatCalls = [];
         $refresh = $this->refresh();
         $service->generate($refresh);

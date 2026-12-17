@@ -227,7 +227,7 @@ class EntityKeywordSuggestionService
             return $pythonResult;
         }
 
-        Log::warning("[Kwscraper] پایتون با خطا مواجه شد برای [{$query}] — سوییچ به JustSerpAPI.");
+        Log::warning("[Kwscraper] python failed for [{$query}] — switching to JustSerpAPI.");
 
         return $this->fetchAutocompleteViaJustSerp($query, $language);
     }

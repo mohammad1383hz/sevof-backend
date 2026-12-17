@@ -108,7 +108,7 @@ TXT;
         ], 150);
 
         if (! $response->successful()) {
-            throw new \RuntimeException((string) ($response->json('error.message') ?? 'خطا در سرویس هوش مصنوعی.'));
+            throw new \RuntimeException((string) ($response->json('error.message') ?? 'AI service error.'));
         }
 
         $this->usage->recordUsageFromResponse(
@@ -120,14 +120,14 @@ TXT;
         );
 
         if ($response->json('choices.0.finish_reason') === 'length') {
-            throw new \RuntimeException('خروجی AI نیمه‌کاره ماند (طولانی‌شدن بیش از حد). دوباره تلاش کنید.');
+            throw new \RuntimeException('The AI output was cut off (too long). Please try again.');
         }
 
         $raw = trim((string) preg_replace('/^```(?:json)?\s*|\s*```$/u', '', trim((string) $response->json('choices.0.message.content'))));
         $out = json_decode($raw, true);
 
         if (! is_array($out)) {
-            throw new \RuntimeException('خروجی AI JSON معتبر نبود.');
+            throw new \RuntimeException('The AI output was not valid JSON.');
         }
 
         return $this->validate($out, $snapshot, $fields);
@@ -147,7 +147,7 @@ TXT;
             $intro = ProductContentSanitizer::plainLine((string) ($out['intro'] ?? ''));
 
             if ($intro === '') {
-                throw new \RuntimeException('خروجی مدل ناقص است: intro');
+                throw new \RuntimeException('The model output is incomplete: intro');
             }
 
             $result['intro'] = ProductContentSanitizer::limitAtWord($intro, (int) config('category_seo.limits.intro', 350));
@@ -157,7 +157,7 @@ TXT;
             $html = ProductContentSanitizer::html((string) ($out['description'] ?? ''));
 
             if (ProductContentSanitizer::plainLine($html) === '') {
-                throw new \RuntimeException('خروجی مدل ناقص است: description');
+                throw new \RuntimeException('The model output is incomplete: description');
             }
 
             // h1 احتمالی مدل به h2 تبدیل می‌شود (عنوان صفحه خودش h1 است)
@@ -185,7 +185,7 @@ TXT;
             );
 
             if ($value === '') {
-                throw new \RuntimeException('خروجی مدل ناقص است: '.$field);
+                throw new \RuntimeException('The model output is incomplete: '.$field);
             }
 
             $result[$field] = $value;
@@ -196,7 +196,7 @@ TXT;
             $words = preg_split('/\s+/u', $keyword, -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
             if ($words === []) {
-                throw new \RuntimeException('خروجی مدل ناقص است: focus_keyword');
+                throw new \RuntimeException('The model output is incomplete: focus_keyword');
             }
 
             $result['focus_keyword'] = implode(' ', array_slice($words, 0, 6));

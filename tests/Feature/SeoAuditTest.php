@@ -445,7 +445,7 @@ HTML;
         Bus::fake();
         $user = User::factory()->create();
         $site = Site::create(['user_id' => $user->id, 'domain' => 'shop.ir', 'url' => 'https://shop.ir']);
-        SiteConnection::forceCreate(['site_id' => $site->id, 'status' => 'connected', 'wp_url' => 'https://shop.ir', 'plugin_version' => '1.10.0']);
+        SiteConnection::forceCreate(['site_id' => $site->id, 'status' => 'connected', 'wp_url' => 'https://shop.ir', 'plugin_version' => '1.1.0']);
         $audit = SeoAudit::create(['site_id' => $site->id, 'status' => SeoAudit::STATUS_DONE, 'score' => 40, 'start_url' => 'https://shop.ir/', 'max_pages' => 10,
             'site_checks' => ['wp' => ['blogname' => 'نور', 'seo_plugin' => null]]]);
         $home = $audit->pages()->create(['url' => 'https://shop.ir/', 'url_hash' => sha1('h'), 'status_code' => 200, 'depth' => 0, 'data' => ['title' => 'خانه', 'excerpt' => 'لوازم خانگی']]);
@@ -525,7 +525,7 @@ HTML;
                 return array_shift($answers);
             });
         });
-        $connection = new SiteConnection(['status' => 'connected', 'wp_url' => 'https://shop.ir', 'plugin_version' => '1.10.0']);
+        $connection = new SiteConnection(['status' => 'connected', 'wp_url' => 'https://shop.ir', 'plugin_version' => '1.1.0']);
         $connection->id = 7;
         $service = new SiteSeoService($publisher);
 
@@ -550,14 +550,14 @@ HTML;
 
         $user = User::factory()->create();
         $site = Site::create(['user_id' => $user->id, 'domain' => 'shop.ir', 'url' => 'https://shop.ir']);
-        SiteConnection::forceCreate(['site_id' => $site->id, 'status' => 'connected', 'wp_url' => 'https://shop.ir', 'plugin_version' => '1.10.0']);
+        SiteConnection::forceCreate(['site_id' => $site->id, 'status' => 'connected', 'wp_url' => 'https://shop.ir', 'plugin_version' => '1.1.0']);
         $audit = SeoAudit::create(['site_id' => $site->id, 'status' => SeoAudit::STATUS_DONE, 'start_url' => 'https://shop.ir/', 'max_pages' => 10]);
         $page = $audit->pages()->create(['url' => 'https://shop.ir/blog/page/2/', 'url_hash' => sha1('p'), 'status_code' => 200]);
         $issue = $audit->issues()->create(['seo_audit_page_id' => $page->id, 'code' => 'title_duplicate', 'category' => 'content', 'severity' => 'warning']);
 
         $availability = app(SeoAuditFixService::class)->availability($issue, $site);
         $this->assertFalse($availability['fixable']);
-        $this->assertStringContainsString('صفحه‌ی دوم', (string) $availability['reason']);
+        $this->assertStringContainsString('page 2 or later', (string) $availability['reason']);
     }
 
     protected function tearDown(): void
@@ -593,7 +593,7 @@ HTML;
         $audit = $service->start($site);
         $service->step($audit);
         $this->assertSame(SeoAudit::STATUS_FAILED, $audit->refresh()->status);
-        $this->assertStringContainsString('شبکه‌ی داخلی', (string) $audit->error);
+        $this->assertStringContainsString('private network', (string) $audit->error);
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'internal.shop.ir') || str_contains($request->url(), 'localhost'));
     }
@@ -953,11 +953,11 @@ HTML;
         $queued = $service->start($site, 20);
         $this->postJson("/api/v1/sites/{$site->token}/seo-audit/stop")->assertOk()->assertJsonPath('data.status', 'failed');
         $this->postJson("/api/v1/sites/{$site->token}/seo-audit/stop")->assertStatus(409);
-        $this->assertSame('اسکن را لغو کردید.', $queued->refresh()->error);
+        $this->assertSame('You cancelled the scan.', $queued->refresh()->error);
     }
 
     /** اسکن با ایرادهای پایه، توضیحات، OG/canonical و alt؛ برای تست‌های برنامه‌ی درمان. */
-    protected function treatmentAudit(?string $seoPlugin = null, ?string $pluginVersion = '1.12.1'): array
+    protected function treatmentAudit(?string $seoPlugin = null, ?string $pluginVersion = '1.1.0'): array
     {
         $user = User::factory()->create();
         $site = Site::create(['user_id' => $user->id, 'domain' => 'shop.ir', 'url' => 'https://shop.ir']);
@@ -1159,7 +1159,7 @@ HTML;
             $this->fail('کاری که قبلاً بی‌اثر بود دوباره شروع نمی‌شود');
         } catch (RuntimeException $e) {
             // alt بی‌اثر «قبلاً رفع شده» نیست؛ پیام درست این است که چیزی برای رفع خودکار نمانده
-            $this->assertStringContainsString('باقی نمانده', $e->getMessage());
+            $this->assertStringContainsString('No automatically fixable issues are left', $e->getMessage());
         }
 
         // توقف از فرانت: کار بعدی شروع نمی‌شود
@@ -1296,14 +1296,14 @@ HTML;
         Bus::fake();
         $user = User::factory()->create();
         $site = Site::create(['user_id' => $user->id, 'domain' => 'shop.ir', 'url' => 'https://shop.ir']);
-        SiteConnection::forceCreate(['site_id' => $site->id, 'status' => 'connected', 'wp_url' => 'https://shop.ir', 'plugin_version' => '1.12.4',
+        SiteConnection::forceCreate(['site_id' => $site->id, 'status' => 'connected', 'wp_url' => 'https://shop.ir', 'plugin_version' => '1.0.0',
             'api_key' => 'k', 'client_id' => 'c', 'client_secret' => 's']);
-        Http::fake(['shop.ir/*' => Http::response(['plugin_version' => '1.12.6', 'wp_version' => '6.8', 'status' => 'healthy'])]);
+        Http::fake(['shop.ir/*' => Http::response(['plugin_version' => '1.1.1', 'wp_version' => '6.8', 'status' => 'healthy'])]);
 
         $this->assertTrue(app(SiteSeoService::class)->outdated($site, SiteSeoService::LATEST_VERSION));
         $this->actingAs($user, 'sanctum')->postJson("/api/v1/sites/{$site->token}/seo-audit/plugin/refresh")->assertOk()
-            ->assertJsonPath('data.version', '1.12.6')->assertJsonPath('data.needs_update', false);
-        $this->assertSame('1.12.6', $site->connection()->first()->plugin_version);
+            ->assertJsonPath('data.version', '1.1.1')->assertJsonPath('data.needs_update', false);
+        $this->assertSame('1.1.1', $site->connection()->first()->plugin_version);
         $this->assertSame('6.8', $site->connection()->first()->wp_version);
 
         $this->actingAs(User::factory()->create(), 'sanctum')->postJson("/api/v1/sites/{$site->token}/seo-audit/plugin/refresh")->assertForbidden();

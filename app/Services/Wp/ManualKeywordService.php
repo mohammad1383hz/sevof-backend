@@ -55,7 +55,7 @@ class ManualKeywordService
         $entities = $this->entities->entitiesForSite($site);
 
         if ($entities === []) {
-            throw ValidationException::withMessages(['keywords' => 'تحلیل سایت هنوز کامل نشده است؛ کمی بعد دوباره امتحان کنید.']);
+            throw ValidationException::withMessages(['keywords' => 'The site analysis is not finished yet; try again a little later.']);
         }
 
         $chosen = null;
@@ -63,7 +63,7 @@ class ManualKeywordService
             $chosen = collect($entities)->first(fn (array $e) => $e['name'] === trim($entityName) && ($entityScope === null || $e['scope'] === $entityScope));
 
             if ($chosen === null) {
-                throw ValidationException::withMessages(['entity_name' => 'دسته‌بندی انتخاب‌شده در فهرست دسته‌بندی‌های سایت نیست.']);
+                throw ValidationException::withMessages(['entity_name' => 'The selected category is not in the site\'s category list.']);
             }
         }
 
@@ -100,7 +100,7 @@ class ManualKeywordService
                 }
 
                 if ($existingManual >= self::MAX_PER_SITE) {
-                    throw ValidationException::withMessages(['keywords' => 'حداکثر '.self::MAX_PER_SITE.' کلمه‌ی کلیدی دستی برای هر سایت مجاز است؛ چند مورد قدیمی را حذف کنید.']);
+                    throw ValidationException::withMessages(['keywords' => 'At most '.self::MAX_PER_SITE.' manual keywords are allowed per site; delete some old ones.']);
                 }
 
                 $entity = $chosen ?? self::guessEntity($entities, $keyword);

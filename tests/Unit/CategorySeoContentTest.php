@@ -59,7 +59,7 @@ class CategorySeoContentTest extends TestCase
 
     public function test_it_rejects_an_empty_description(): void
     {
-        $this->expectExceptionMessage('خروجی مدل ناقص است: description');
+        $this->expectExceptionMessage('The model output is incomplete: description');
 
         $this->validate(['description' => '<p>  </p>'], ['name' => 'تست'], ['description']);
     }

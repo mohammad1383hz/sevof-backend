@@ -130,7 +130,7 @@ Route::get('tickets', [TicketController::class, 'index']);
     // دانلود تصاویر مقاله با فرمت WebP (دکمه‌ی «تصاویر» کنار کپی Markdown)
     Route::get('images/webp', [ImageDownloadController::class, 'webp'])->middleware('throttle:60,1');
 
-    // آپدیت مقاله‌های گذشته: پست‌های قدیمی خود سایت (نه یوتیکس) از طریق افزونه‌ی وردپرس
+    // آپدیت مقاله‌های گذشته: پست‌های قدیمی خود سایت (نه Sevof) از طریق افزونه‌ی وردپرس
     Route::get('sites/{site}/past-articles', [PastArticlesController::class, 'index']);
     Route::post('sites/{site}/past-articles/sync', [PastArticlesController::class, 'sync']);
     Route::get('sites/{site}/past-articles/{wordpressArticle}', [PastArticlesController::class, 'show'])->whereUlid('wordpressArticle');
@@ -268,6 +268,7 @@ Route::prefix('sites/{site}/page-product-seo')->group(function () {
     Route::post('/products/import-category', [PageProductSeoController::class, 'importCategory'])->middleware('throttle:10,1');
     Route::get('/{optimization}', [PageProductSeoController::class, 'show']);
     Route::post('/{optimization}/approve', [PageProductSeoController::class, 'approve']);
+    Route::post('/{optimization}/retry', [PageProductSeoController::class, 'retry']);
 });
 
 // سئوی دسته‌بندی‌ها و برندها (متن صفحه‌ی دسته + عنوان و متای سئو)
@@ -338,7 +339,7 @@ Route::middleware(PublicApiConnection::class.':app')->prefix('agent/v1')->group(
     Route::get('product-fixes/{optimization}', [PageProductSeoController::class, 'show'])->where('optimization', $publicId);
     Route::post('product-fixes/{optimization}/approve', [PageProductSeoController::class, 'approve'])->where('optimization', $publicId);
 
-    // آپدیت مقاله‌های گذشته‌ی سایت و مقاله‌های یوتیکس؛ هر دو یک «به‌روزرسانی» می‌سازند که بعد تأیید/رد می‌شود
+    // آپدیت مقاله‌های گذشته‌ی سایت و مقاله‌های Sevof؛ هر دو یک «به‌روزرسانی» می‌سازند که بعد تأیید/رد می‌شود
     Route::get('past-articles', [PastArticlesController::class, 'index']);
     Route::post('past-articles/sync', [PastArticlesController::class, 'sync']);
     Route::get('past-articles/{wordpressArticle}', [PastArticlesController::class, 'show'])->where('wordpressArticle', $publicId);

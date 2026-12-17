@@ -25,10 +25,10 @@ class ArticleRefresh extends Model
     public const REASON_DECLINING = 'declining';
     public const REASON_LOW_CTR = 'low_ctr';
     public const REASON_MANUAL = 'manual';
-    /** لینک از این پست قدیمی به مقاله‌ی تازه‌ی یوتیکس (InboundLinkService) */
+    /** لینک از این پست قدیمی به مقاله‌ی تازه‌ی Sevof (InboundLinkService) */
     public const REASON_INBOUND_LINK = 'inbound_link';
 
-    /** مقاله‌ای که با یوتیکس ساخته شده، یا پست قدیمی خود سایت (آپدیت مقاله‌های گذشته). */
+    /** مقاله‌ای که با Sevof ساخته شده، یا پست قدیمی خود سایت (آپدیت مقاله‌های گذشته). */
     public const SOURCE_ARTICLE = 'article';
     public const SOURCE_WP_POST = 'wp_post';
 
@@ -67,7 +67,7 @@ class ArticleRefresh extends Model
         return $this->belongsTo(WordpressArticle::class);
     }
 
-    /** عنوان برای نمایش، فارغ از اینکه مقاله‌ی یوتیکس است یا پست قدیمی سایت. */
+    /** عنوان برای نمایش، فارغ از اینکه مقاله‌ی Sevof است یا پست قدیمی سایت. */
     public function title(): ?string
     {
         return $this->source === self::SOURCE_WP_POST ? $this->wordpressArticle?->title : $this->article?->title;

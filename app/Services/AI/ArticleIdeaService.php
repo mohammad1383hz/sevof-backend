@@ -96,7 +96,7 @@ class ArticleIdeaService
                 return $this->generateOnce($site, $keywords, $prompt, $selectedName, $selectedScope);
             } catch (RuntimeException $again) {
                 throw $again->getCode() === self::ALL_DUPLICATES
-                    ? new RuntimeException('موضوع تازه‌ای برای این بخش پیدا نشد؛ موضوع‌های نزدیکش قبلاً روی سایت هست. Entity یا موضوع دیگری انتخاب کنید.')
+                    ? new RuntimeException('No new topic was found for this section; closely related topics are already on the site. Choose another entity or topic.')
                     : $again;
             }
         }
@@ -286,7 +286,7 @@ class ArticleIdeaService
         $validated = $this->dropOffBusinessIdeas($site, $validated);
 
         if (empty($validated)) {
-            throw new RuntimeException('موضوع‌های پیشنهادی به کار این سایت نمی‌آمدند (جستجوهایی که مشتری این کسب‌وکار دنبالشان نیست). یک بار دیگر تولید ایده را بزنید یا Entity دیگری انتخاب کنید.');
+            throw new RuntimeException('The suggested topics did not fit this site (searches this business\'s customers do not make). Generate ideas again or choose another entity.');
         }
 
         // تقاضای واقعی هر ایده (سرچ کنسول، پیشنهادهای گوگل)؛ از ایده‌های اضافه، پرتقاضاترها می‌مانند نه اولین‌ها

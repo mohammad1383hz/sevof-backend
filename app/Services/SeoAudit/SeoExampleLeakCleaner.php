@@ -18,7 +18,7 @@ use Throwable;
  * به صدها عنوان و توضیح چسباند («تعمیر جارو برقی ۶۰ تن»، «سنگ راف رزکوارتز ۶۰ تن»).
  *
  * فقط وقتی تغییر می‌دهد که: آن عبارت در خود صفحه نیست (محصولی که واقعاً ۶۰ تنی است دست نمی‌خورد) و مقدار فعلی روی سایت
- * هنوز عیناً همانی است که یوتیکس نوشته (اگر صاحب سایت خودش عوضش کرده، دست نمی‌خورد). نسخه‌ی اصلیِ قبل از یوتیکس
+ * هنوز عیناً همانی است که Sevof نوشته (اگر صاحب سایت خودش عوضش کرده، دست نمی‌خورد). نسخه‌ی اصلیِ قبل از Sevof
  * (fix.before) دست نمی‌خورد تا «برگرداندن» همچنان کار کند.
  */
 class SeoExampleLeakCleaner
@@ -287,7 +287,7 @@ class SeoExampleLeakCleaner
         $remote = $this->posts->fetch($connection, (int) $post->wp_post_id);
         $result = $this->posts->update($connection, (int) $post->wp_post_id, ['content' => (string) ($remote['content'] ?? ''), 'expected_modified' => (string) ($remote['modified'] ?? ''), $type => $value]);
         if (! ($result['ok'] ?? false)) {
-            throw new \RuntimeException((string) ($result['message'] ?? 'ذخیره روی سایت ناموفق بود.'));
+            throw new \RuntimeException((string) ($result['message'] ?? 'Saving to the site failed.'));
         }
     }
 }

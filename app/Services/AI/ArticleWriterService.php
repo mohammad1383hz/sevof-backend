@@ -501,7 +501,7 @@ PROMPT,
             $forcedHeadings = [
                 'introduction' => 'مقدمه',
                 'conclusion' => 'جمع‌بندی',
-                'faq' => 'سوالات متداول',
+                'faq' => 'FAQ',
             ];
 
             $type = $section['type'] ?? null;

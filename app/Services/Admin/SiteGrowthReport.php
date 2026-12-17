@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * رشد واقعی سایت‌های متصل به سرچ کنسول، از کلیک روزانه‌ی کل سایت (search_console_daily):
  *  - «ماه اخیر»: ۲۸ روز آخر در برابر ۲۸ روز قبلش (فصل و نوسان گوگل هم در آن هست)،
- *  - «از شروع یوتیکس»: ۲۸ روز آخر در برابر ۲۸ روزِ قبل از اضافه شدن سایت به یوتیکس.
+ *  - «از شروع Sevof»: ۲۸ روز آخر در برابر ۲۸ روزِ قبل از اضافه شدن سایت به Sevof.
  * سایتی که کمتر از MIN_CLICKS کلیک در دوره‌ی پایه داشته «داده‌ی کم» است و در درصدها شمرده نمی‌شود
  * (از ۳ به ۹ کلیک یعنی ۲۰۰٪، ولی چیزی نمی‌گوید).
  */
@@ -79,7 +79,7 @@ class SiteGrowthReport
         $last = $window($end->copy()->subDays(27), $end);
         $prev = $window($end->copy()->subDays(55), $end->copy()->subDays(28));
 
-        // شروع یوتیکس = روزی که سایت اضافه شد؛ «بعد» فقط وقتی معنا دارد که ۲۸ روز کامل از آن گذشته باشد
+        // شروع Sevof = روزی که سایت اضافه شد؛ «بعد» فقط وقتی معنا دارد که ۲۸ روز کامل از آن گذشته باشد
         $start = Carbon::parse($site->created_at)->startOfDay();
         $before = $window($start->copy()->subDays(28), $start->copy()->subDay());
         $since = $start->lte($end->copy()->subDays(27)) && $before['days'] >= 20 ? $this->compare($last, $before) : null;
@@ -106,7 +106,7 @@ class SiteGrowthReport
             'joined' => $start,
             'activity' => $activity,
             'active' => ($activity['articles'] ?? 0) + ($activity['refreshes'] ?? 0) + ($activity['product_seo'] ?? 0) > 0,
-            // برای ویترین: یک محصول یا یک آپدیت، رشد سایت را به یوتیکس نسبت نمی‌دهد
+            // برای ویترین: یک محصول یا یک آپدیت، رشد سایت را به Sevof نسبت نمی‌دهد
             'substantial' => ($activity['articles'] ?? 0) >= 3 || ($activity['refreshes'] ?? 0) >= 3 || ($activity['product_seo'] ?? 0) >= 10,
             'recent' => $this->compare($last, $prev),
             'since' => $since,
@@ -207,8 +207,8 @@ class SiteGrowthReport
     }
 
     /**
-     * نتیجه‌های قابل نمایش: رشد واقعی از شروع یوتیکس (یا اگر هنوز ۲۸ روز نگذشته، ماه اخیر)، با پایه‌ی کافی
-     * و کار واقعی یوتیکس روی سایت؛ به ترتیب بیشترین کلیک اضافه.
+     * نتیجه‌های قابل نمایش: رشد واقعی از شروع Sevof (یا اگر هنوز ۲۸ روز نگذشته، ماه اخیر)، با پایه‌ی کافی
+     * و کار واقعی Sevof روی سایت؛ به ترتیب بیشترین کلیک اضافه.
      */
     protected function showcase(Collection $rows): Collection
     {
@@ -226,7 +226,7 @@ class SiteGrowthReport
             ->values();
     }
 
-    /** کار یوتیکس روی هر سایت: مقاله‌ی منتشرشده، آپدیت مقاله‌ی قدیمی، سئوی محصول. @return array<int, array> */
+    /** کار Sevof روی هر سایت: مقاله‌ی منتشرشده، آپدیت مقاله‌ی قدیمی، سئوی محصول. @return array<int, array> */
     protected function activity(array $siteIds): array
     {
         $count = fn (string $table, string $col, $where) => DB::table($table)->whereIn($col, $siteIds)->where($where)->groupBy($col)->pluck(DB::raw('count(*)'), $col);

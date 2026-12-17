@@ -62,7 +62,7 @@ class OpenAiKeyOutOfCreditTest extends TestCase
 
         try { $client->generate('x', 30); } catch (RuntimeException) {}
 
-        $this->expectExceptionMessage('دارای اعتبار');
+        $this->expectExceptionMessage('no active key with credit');
         $client->generate('x', 30);
     }
 }

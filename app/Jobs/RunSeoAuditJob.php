@@ -42,7 +42,7 @@ class RunSeoAuditJob implements ShouldQueue
     {
         SeoAudit::whereKey($this->auditId)->whereIn('status', SeoAudit::RUNNING)->update([
             'status' => SeoAudit::STATUS_FAILED,
-            'error' => 'اسکن نیمه‌کاره ماند: '.mb_substr((string) $exception?->getMessage(), 0, 500),
+            'error' => 'The scan did not finish: '.mb_substr((string) $exception?->getMessage(), 0, 500),
             'finished_at' => now(),
         ]);
     }

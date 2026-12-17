@@ -14,7 +14,7 @@ class ReferralRequest extends Model
 
     public const STATUSES = [self::STATUS_PENDING, self::STATUS_APPROVED, self::STATUS_REJECTED];
 
-    /** جاهایی که کاربر می‌تواند یوتیکس را معرفی کند (کلید => برچسب فارسی). */
+    /** Channels where a user can promote Sevof (key => English label). */
     public const CHANNELS = [
         'instagram' => 'Instagram',
         'telegram' => 'Telegram',
@@ -51,7 +51,6 @@ class ReferralRequest extends Model
         return $this->belongsTo(User::class);
     }
 
-    /** شماره‌ی موبایل ایران به شکل 09xxxxxxxxx؛ ارقام فارسی/عربی و +98 هم پذیرفته می‌شود. null یعنی نامعتبر. */
     /** International phone in E.164 form (+14155550123); local digits are converted first. null if invalid. */
     public static function normalizePhone(?string $phone): ?string
     {

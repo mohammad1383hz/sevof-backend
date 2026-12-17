@@ -31,7 +31,7 @@ class PageProductSeoPluginErrorDetailTest extends TestCase
         ]);
 
         $this->assertStringContainsString('RightPress_Product_Price_Shop', $message);
-        $this->assertStringContainsString('غیرفعال', $message);
+        $this->assertStringContainsString('deactivate it temporarily', $message);
     }
 
     public function test_other_detail_is_appended_as_is(): void
@@ -64,7 +64,7 @@ class PageProductSeoPluginErrorDetailTest extends TestCase
         ]);
 
         $this->assertCount(1, $notes);
-        $this->assertStringContainsString('محصول ذخیره شد', $notes[0]);
+        $this->assertStringContainsString('The product was saved', $notes[0]);
         $this->assertStringContainsString('RightPress_Product_Price_Shop', $notes[0]);
     }
 
@@ -76,6 +76,6 @@ class PageProductSeoPluginErrorDetailTest extends TestCase
             'body' => ['code' => 'sevof_product_update_exception'],
         ]);
 
-        $this->assertSame('پلاگین هنگام ذخیره‌ی محصول در ووکامرس به خطا خورد.', $message);
+        $this->assertSame('The plugin failed while saving the product in WooCommerce.', $message);
     }
 }

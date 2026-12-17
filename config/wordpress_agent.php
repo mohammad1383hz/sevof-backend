@@ -4,6 +4,9 @@ return [
 
     'request_timeout' => env('WP_AGENT_REQUEST_TIMEOUT', 20),
 
+    // Public IP of the server that calls customer sites; shown in firewall-allowlist error messages.
+    'outbound_ip' => env('SEVOF_OUTBOUND_IP', ''),
+
 
     'plugin_routes' => [
         'health' => '/index.php?rest_route=/sevof-connector/v1/health',

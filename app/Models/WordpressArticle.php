@@ -18,7 +18,7 @@ protected $table = 'site_wordpress_articles';
     protected $casts = [
         'categories'   => 'array',
         'tags'         => 'array',
-        // null = هنوز افزونه ندیده؛ false = پست خود سایت (نه یوتیکس) برای «آپدیت مقاله‌های گذشته»
+        // null = هنوز افزونه ندیده؛ false = پست خود سایت (نه Sevof) برای «آپدیت مقاله‌های گذشته»
         'managed'      => 'boolean',
         'editable'     => 'boolean',
         'word_count'   => 'integer',

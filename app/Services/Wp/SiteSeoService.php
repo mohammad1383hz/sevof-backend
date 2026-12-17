@@ -11,20 +11,20 @@ use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
- * سئوی پایه‌ی کل سایت از طریق افزونه‌ی یوتیکس (۱.۱۰.۰ به بعد، مسیر site-seo):
+ * سئوی پایه‌ی کل سایت از طریق افزونه‌ی Sevof (۱.۱۰.۰ به بعد، مسیر site-seo):
  * دیده شدن در گوگل، شعار و نام سایت، عنوان/توضیح صفحه‌ی اصلی و عنوان/توضیح هر آدرس سایت.
  * افزونه اگر Yoast / Rank Math / SEOPress باشد در فیلدهای همان می‌نویسد، وگرنه خودش خروجی می‌دهد.
  * هر تغییر مقدار قبلی را برمی‌گرداند تا قابل برگرداندن باشد.
  */
 class SiteSeoService
 {
-    public const MIN_PLUGIN_VERSION = '1.10.0';
+    public const MIN_PLUGIN_VERSION = '1.1.0';
 
     /** نوشتن alt تصاویر در کتابخانه‌ی رسانه (برگه، محصول، قالب) از این نسخه. */
-    public const MEDIA_MIN_VERSION = '1.12.1';
+    public const MEDIA_MIN_VERSION = '1.1.0';
 
     /** پاک کردن کش صفحه (LiteSpeed، WP Rocket، …) بعد از هر تغییر؛ بدون آن رفع‌ها روی سایت دیده نمی‌شوند. */
-    public const LATEST_VERSION = '1.12.5';
+    public const LATEST_VERSION = '1.1.0';
 
     protected const PATH = '/index.php?rest_route=/sevof-connector/v1/site-seo';
 
@@ -113,20 +113,20 @@ class SiteSeoService
         $code = (string) ($result['body']['code'] ?? '');
 
         if ($code === 'sevof_unresolvable') {
-            throw new SeoFixSkippedException('این آدرس برگه، نوشته یا محصول نیست (مثلاً بایگانی نویسنده یا تاریخ)؛ عنوانش از تنظیمات افزونه‌ی سئو یا قالب می‌آید.');
+            throw new SeoFixSkippedException('This address is not a page, post or product (for example an author or date archive); its title comes from the SEO plugin or theme settings.');
         }
 
         // محدودیت تعداد درخواست هاست، فایروال یا قطعی واسط: گذراست و ایجنت صبر می‌کند
         if (SiteUnreachableException::matches($result)) {
-            throw new SiteUnreachableException('ارتباط با سایت ناموفق بود: '.Str::limit((string) ($result['message'] ?? 'خطای نامشخص'), 300));
+            throw new SiteUnreachableException('Could not reach the site: '.Str::limit((string) ($result['message'] ?? 'unknown error'), 300));
         }
 
         throw new RuntimeException(match (true) {
-            $code === 'sevof_unauthorized' => 'کلید اتصال افزونه‌ی یوتیکس روی سایت با پنل یکی نیست (افزونه دوباره نصب یا کلیدش عوض شده)؛ از بخش اتوماسیون افزونه را دوباره وصل کنید.',
-            $code === 'rest_no_route' => 'افزونه‌ی یوتیکس روی سایت قدیمی است؛ نسخه‌ی '.self::MIN_PLUGIN_VERSION.' یا بالاتر را نصب کنید.',
-            $code === 'sevof_replay_detected' => 'سایت این درخواست را تکراری تشخیص داد؛ چند ثانیه بعد دوباره امتحان کنید.',
-            $code === 'sevof_seo_plugin_unsupported' => 'افزونه‌ی All in One SEO عنوان‌ها را در جدول‌های خودش نگه می‌دارد؛ از داخل همان افزونه اصلاح کنید.',
-            default => 'ارتباط با سایت ناموفق بود: '.Str::limit((string) ($result['message'] ?? 'خطای نامشخص'), 300),
+            $code === 'sevof_unauthorized' => 'The Sevof Connector key on the site does not match the panel (the plugin was reinstalled or its key changed); reconnect the plugin from the Automation section.',
+            $code === 'rest_no_route' => 'The Sevof Connector plugin on the site is outdated; install version '.self::MIN_PLUGIN_VERSION.' or later.',
+            $code === 'sevof_replay_detected' => 'The site flagged this request as a replay; try again in a few seconds.',
+            $code === 'sevof_seo_plugin_unsupported' => 'All in One SEO keeps titles in its own tables; edit them inside that plugin.',
+            default => 'Could not reach the site: '.Str::limit((string) ($result['message'] ?? 'unknown error'), 300),
         });
     }
 

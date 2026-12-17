@@ -29,6 +29,19 @@ class PageProductSeoPickerFilterTest extends TestCase
             $t->softDeletes();
             $t->timestamps();
         });
+        Schema::create('site_connections', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('site_id');
+            $t->string('status')->nullable();
+            $t->timestamps();
+        });
+        Schema::create('shopify_connections', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('site_id');
+            $t->string('shop_domain')->nullable();
+            $t->string('status')->nullable();
+            $t->timestamps();
+        });
         Schema::create('site_products', function (Blueprint $t) {
             $t->id();
             $t->unsignedBigInteger('site_id');

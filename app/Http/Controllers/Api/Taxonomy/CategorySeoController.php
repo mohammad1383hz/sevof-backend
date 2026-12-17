@@ -178,13 +178,13 @@ class CategorySeoController extends Controller
         $status = $this->syncStatus($site);
 
         if (($status['state'] ?? null) === 'running') {
-            return response()->json(['message' => 'به‌روزرسانی فهرست همین حالا در جریان است.', 'sync' => $status], 409);
+            return response()->json(['message' => 'The list is already being refreshed.', 'sync' => $status], 409);
         }
 
         Cache::put(SyncSiteTaxonomyTermsJob::statusKey($site->id), ['state' => 'running'], 900);
         SyncSiteTaxonomyTermsJob::dispatch($site->id);
 
-        return response()->json(['message' => 'به‌روزرسانی فهرست دسته‌بندی‌ها آغاز شد.', 'sync' => ['state' => 'running']], 202);
+        return response()->json(['message' => 'Refreshing the category list has started.', 'sync' => ['state' => 'running']], 202);
     }
 
     public function syncTermsStatus(Request $request, Site $site): JsonResponse
@@ -230,21 +230,21 @@ class CategorySeoController extends Controller
         $queries = array_values(array_filter(array_map('trim', (array) ($validated['queries'] ?? []))));
 
         if (($customPrompt !== null || $queries !== []) && count($termIds) !== 1) {
-            return response()->json(['message' => 'انتخاب کوئری و دستور دلخواه فقط وقتی یک دسته‌بندی انتخاب شده ممکن است.'], 422);
+            return response()->json(['message' => 'A custom query and instructions are only possible when a single category is selected.'], 422);
         }
 
         $terms = SiteTaxonomyTerm::where('site_id', $site->id)->whereIn('id', $termIds)->get();
 
         if ($terms->count() !== count($termIds)) {
-            return response()->json(['message' => 'برخی از دسته‌بندی‌های انتخاب‌شده معتبر نیستند. فهرست را تازه کنید.'], 422);
+            return response()->json(['message' => 'Some of the selected categories are not valid. Refresh the list.'], 422);
         }
 
         if (! $subscriptions->getActiveSubscription($request->user())) {
-            return response()->json(['message' => 'اشتراک فعالی برای شما یافت نشد.'], 402);
+            return response()->json(['message' => 'No active plan was found for you.'], 402);
         }
 
         if (! $subscriptions->hasAvailableCredit($request->user())) {
-            return response()->json(['message' => 'کریدیت باقی‌مانده‌ی اشتراک شما کافی نیست.'], 402);
+            return response()->json(['message' => 'Your plan does not have enough credits left.'], 402);
         }
 
         // دسته‌ای که نتیجه‌ی منتشرنشده دارد دوباره هزینه نمی‌شود
@@ -259,7 +259,7 @@ class CategorySeoController extends Controller
 
         if ($termIds === []) {
             return response()->json([
-                'message' => 'این دسته‌بندی‌ها از قبل در فهرست نتایج هستند و هنوز منتشر نشده‌اند؛ از همان فهرست بررسی و منتشرشان کنید.',
+                'message' => 'These categories are already in the results list and not yet published; review and publish them from there.',
                 'code' => 'already_in_progress',
             ], 422);
         }
@@ -269,8 +269,8 @@ class CategorySeoController extends Controller
         if ($limits['is_free'] && count($termIds) > $limits['remaining']) {
             return response()->json([
                 'message' => $limits['remaining'] === 0
-                    ? "سهمیه‌ی رایگان شما ({$limits['free_limit']} دسته‌بندی) تمام شده است. برای ادامه، پلن خود را به پرو ارتقا دهید."
-                    : "در پلن رایگان فقط {$limits['remaining']} دسته‌بندی دیگر می‌توانید بنویسید. تعداد انتخاب‌ها را کم کنید یا پلن خود را ارتقا دهید.",
+                    ? "You have used your free quota ({$limits['free_limit']} categories). Upgrade to a paid plan to continue."
+                    : "On the free plan you can write only {$limits['remaining']} more categories. Select fewer or upgrade your plan.",
                 'code' => 'free_limit_reached',
                 'limits' => $limits,
             ], 402);
@@ -297,8 +297,8 @@ class CategorySeoController extends Controller
 
         return response()->json([
             'message' => $alreadyOpen > 0
-                ? 'نوشتن متن '.count($ids).' دسته‌بندی آغاز شد. '.$alreadyOpen.' مورد از قبل در فهرست نتایج بود.'
-                : 'نوشتن متن سئوی دسته‌بندی‌ها آغاز شد.',
+                ? 'Writing content for '.count($ids).' categories has started. '.$alreadyOpen.' were already in the results list.'
+                : 'Writing SEO content for the categories has started.',
             'batch' => $batch,
             'added' => count($ids),
             'already_open' => $alreadyOpen,
@@ -332,11 +332,11 @@ class CategorySeoController extends Controller
         abort_if($optimization->site_id !== $site->id, 404);
 
         if (! in_array($optimization->status, [TaxonomySeoOptimization::STATUS_READY, TaxonomySeoOptimization::STATUS_APPROVED], true)) {
-            return response()->json(['message' => 'این مورد قابل ویرایش نیست.'], 422);
+            return response()->json(['message' => 'This item cannot be edited.'], 422);
         }
 
         if ($optimization->wp_sync_status === 'syncing') {
-            return response()->json(['message' => 'این مورد در حال ارسال به سایت است؛ کمی بعد دوباره تلاش کنید.'], 409);
+            return response()->json(['message' => 'This item is being sent to the site; try again shortly.'], 409);
         }
 
         $validated = $request->validate([
@@ -351,7 +351,7 @@ class CategorySeoController extends Controller
         ]);
 
         if ($validated === []) {
-            return response()->json(['message' => 'تغییری ارسال نشده است.'], 422);
+            return response()->json(['message' => 'No changes were sent.'], 422);
         }
 
         $result = (array) $optimization->result;
@@ -366,7 +366,7 @@ class CategorySeoController extends Controller
             };
 
             if ($result[$field] === '' || $result[$field] === []) {
-                return response()->json(['message' => 'مقدار «'.$field.'» بعد از پاک‌سازی خالی شد.'], 422);
+                return response()->json(['message' => 'The value of "'.$field.'" became empty after cleanup.'], 422);
             }
 
             $edited[] = $field;
@@ -376,7 +376,7 @@ class CategorySeoController extends Controller
 
         $optimization->update(['result' => $result]);
 
-        return response()->json(['message' => 'تغییرات ذخیره شد.', 'data' => ['proposed' => $result]]);
+        return response()->json(['message' => 'Changes saved.', 'data' => ['proposed' => $result]]);
     }
 
     /** تأیید کاربر و ارسال فیلدهای انتخاب‌شده به وردپرس. */
@@ -386,11 +386,11 @@ class CategorySeoController extends Controller
         abort_if($optimization->site_id !== $site->id, 404);
 
         if (! in_array($optimization->status, [TaxonomySeoOptimization::STATUS_READY, TaxonomySeoOptimization::STATUS_APPROVED], true)) {
-            return response()->json(['message' => 'این مورد آماده‌ی تأیید نیست.'], 422);
+            return response()->json(['message' => 'This item is not ready for approval.'], 422);
         }
 
         if ($optimization->wp_sync_status === 'syncing') {
-            return response()->json(['message' => 'این مورد در حال ارسال به سایت است.'], 409);
+            return response()->json(['message' => 'This item is being sent to the site.'], 409);
         }
 
         $validated = $request->validate([
@@ -401,7 +401,7 @@ class CategorySeoController extends Controller
         $fields = array_values(array_intersect($validated['fields'], array_keys((array) $optimization->result)));
 
         if ($fields === []) {
-            return response()->json(['message' => 'فیلد قابل تأییدی انتخاب نشده است.'], 422);
+            return response()->json(['message' => 'No approvable field was selected.'], 422);
         }
 
         if ($reason = $service->unavailableReason($site)) {
@@ -417,7 +417,7 @@ class CategorySeoController extends Controller
 
         PublishCategorySeoToWpJob::dispatch($optimization->id);
 
-        return response()->json(['message' => 'تغییرات تأیید شد و در حال ارسال به سایت است.'], 202);
+        return response()->json(['message' => 'Changes approved and being sent to the site.'], 202);
     }
 
     /** تلاش دوباره برای موردی که خطا خورده. */
@@ -427,22 +427,22 @@ class CategorySeoController extends Controller
         abort_if($optimization->site_id !== $site->id, 404);
 
         if ($optimization->status !== TaxonomySeoOptimization::STATUS_FAILED) {
-            return response()->json(['message' => 'فقط موارد خطادار قابل تلاش دوباره هستند.'], 422);
+            return response()->json(['message' => 'Only failed items can be retried.'], 422);
         }
 
         if (! $subscriptions->getActiveSubscription($request->user())) {
-            return response()->json(['message' => 'اشتراک فعالی برای شما یافت نشد.'], 402);
+            return response()->json(['message' => 'No active plan was found for you.'], 402);
         }
 
         if (! $subscriptions->hasAvailableCredit($request->user())) {
-            return response()->json(['message' => 'کریدیت باقی‌مانده‌ی اشتراک شما کافی نیست.'], 402);
+            return response()->json(['message' => 'Your plan does not have enough credits left.'], 402);
         }
 
         $optimization->update(['status' => TaxonomySeoOptimization::STATUS_PENDING, 'error' => null]);
 
         RunCategorySeoPipelineJob::dispatch([$optimization->id]);
 
-        return response()->json(['message' => 'تلاش دوباره آغاز شد.'], 202);
+        return response()->json(['message' => 'Retry started.'], 202);
     }
 
     /**
@@ -486,7 +486,7 @@ class CategorySeoController extends Controller
 
     protected function authorizeSiteAccess(Request $request, Site $site): void
     {
-        abort_if($site->user_id !== $request->user()->id, 403, 'دسترسی مجاز نیست.');
+        abort_if($site->user_id !== $request->user()->id, 403, 'Access denied.');
     }
 
     /**

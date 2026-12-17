@@ -145,7 +145,7 @@ if (! $subscriptionService->hasAvailableCredit($request->user())) {
             ->pluck('error')->filter()->unique();
 
         if ($imageErrors->isNotEmpty()) {
-            $plan['reply'] = 'تصویر ساخته نشد: '.$imageErrors->implode(' ');
+            $plan['reply'] = 'The image was not created: '.$imageErrors->implode(' ');
         }
 
         $assistantMessage = $article->chatMessages()->create([

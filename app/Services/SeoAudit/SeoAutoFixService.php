@@ -23,17 +23,17 @@ use Throwable;
  */
 class SeoAutoFixService
 {
-    /** ترتیب کار: اول چیزهایی که بدون آن‌ها سایت اصلاً در گوگل دیده نمی‌شود. */
+    /** Work order: first the things without which the site is not visible on Google at all. */
     public const STEPS = [
-        'site_visibility' => 'باز کردن سایت برای گوگل',
-        'seo_essentials' => 'روشن کردن سئوی پایه‌ی یوتیکس',
-        'site_identity' => 'تعریف نام و شعار سایت برای گوگل',
-        'meta_title' => 'نوشتن عنوان سئو برای صفحه‌ها',
-        'meta_description' => 'نوشتن توضیحات متا برای صفحه‌ها',
-        'image_alt' => 'نوشتن متن جایگزین (alt) تصاویر',
-        'h1_demote' => 'مرتب کردن تیترهای H1',
-        'arabic_chars' => 'اصلاح حروف عربی «ي/ك»',
-        'image_dimensions' => 'افزودن ابعاد به تصاویر',
+        'site_visibility' => 'Open the site to Google',
+        'seo_essentials' => 'Turn on Sevof SEO essentials',
+        'site_identity' => 'Set the site name and tagline for Google',
+        'meta_title' => 'Write SEO titles for pages',
+        'meta_description' => 'Write meta descriptions for pages',
+        'image_alt' => 'Write image alt text',
+        'h1_demote' => 'Tidy up H1 headings',
+        'arabic_chars' => 'Fix Arabic "ي/ك" letters',
+        'image_dimensions' => 'Add dimensions to images',
     ];
 
     /** تخمین توکن هر رفع با هوش مصنوعی (ورودی، خروجی). */
@@ -165,7 +165,7 @@ class SeoAutoFixService
     public function start(SeoAudit $audit, ?array $codes = null): SeoAudit
     {
         if ($audit->status !== SeoAudit::STATUS_DONE) {
-            throw new RuntimeException('اول اسکن سایت باید تمام شود.');
+            throw new RuntimeException('The site scan has to finish first.');
         }
 
         // ایجنتی که هنوز کار می‌کند (ردیف اسکن بعد از هر تغییر به‌روز می‌شود)؛ گیرکرده از نو شروع می‌شود
@@ -175,13 +175,13 @@ class SeoAutoFixService
         }
 
         if (! $this->subscriptions->hasAvailableCredit($audit->site->user)) {
-            throw new InsufficientCreditException('رفع خودکار به اشتراک فعال با کریدیت نیاز دارد. پیدا کردن ایرادها همیشه رایگان است.');
+            throw new InsufficientCreditException('Automatic fixes need an active plan with credits. Finding issues is always free.');
         }
 
         $plan = $this->plan($audit, $codes);
 
         if ($plan['total'] === 0 && $plan['total_possible'] > 0) {
-            throw new InsufficientCreditException('کریدیت باقی‌مانده برای رفع این ایرادها کافی نیست؛ با تمدید یا ارتقای اشتراک ادامه دهید.');
+            throw new InsufficientCreditException('Your remaining credits are not enough to fix these issues; renew or upgrade your plan to continue.');
         }
 
         if ($plan['total'] === 0 && $plan['already_fixed'] > 0) {
@@ -189,13 +189,13 @@ class SeoAutoFixService
         }
 
         if ($plan['total'] === 0) {
-            throw new RuntimeException('ایرادی که خودکار رفع شود باقی نمانده است؛ برای بقیه راهنمای هوش مصنوعی را ببینید.');
+            throw new RuntimeException('No automatically fixable issues are left; see the AI guide for the rest.');
         }
 
         Cache::forget(self::stopKey($audit));
-        $log = [['at' => now()->toIso8601String(), 'status' => 'info', 'text' => 'برنامه آماده شد: '.$plan['total'].' تغییر در '.count($plan['steps']).' مرحله.']];
+        $log = [['at' => now()->toIso8601String(), 'status' => 'info', 'text' => 'Plan ready: '.$plan['total'].' changes in '.count($plan['steps']).' steps.']];
         if ($plan['already_fixed'] > 0) {
-            $log[] = ['at' => now()->toIso8601String(), 'status' => 'info', 'text' => $plan['already_fixed'].' مورد را یوتیکس قبلاً رفع کرده بود؛ دوباره انجام و حساب نمی‌شود. اگر هنوز دیده می‌شوند، کش سایت را پاک کنید.'];
+            $log[] = ['at' => now()->toIso8601String(), 'status' => 'info', 'text' => $plan['already_fixed'].' items were already fixed by Sevof; they are not redone or charged again. If they still show up, clear the site cache.'];
         }
 
         $audit->update(['autofix' => [
@@ -236,7 +236,7 @@ class SeoAutoFixService
 
         while ($state['queue'] !== [] && microtime(true) - $startedAt < self::BATCH_SECONDS) {
             if (Cache::pull(self::stopKey($audit))) {
-                $state = $this->log($state, 'info', 'به درخواست شما متوقف شد. '.$state['done'].' تغییر انجام‌شده سر جایش است و می‌توانید برگردانید.');
+                $state = $this->log($state, 'info', 'Stopped at your request. The '.$state['done'].' changes already made stay in place and can be reverted.');
                 $state['status'] = 'stopped';
                 $state['current'] = null;
                 $state['queue'] = [];
@@ -253,12 +253,12 @@ class SeoAutoFixService
             }
 
             $type = (string) IssueCatalog::fixType($issue->code);
-            $where = $issue->page ? self::shortPath($issue->page->url) : 'کل سایت';
+            $where = $issue->page ? self::shortPath($issue->page->url) : 'Whole site';
             $state['current'] = ['type' => $type, 'title' => self::STEPS[$type] ?? $type, 'where' => $where];
             $audit->update(['autofix' => $state]);
 
             if (in_array($type, IssueCatalog::AI_FIXES, true) && ! $this->subscriptions->hasAvailableCredit($site->user)) {
-                $state = $this->log($state, 'error', 'کریدیت تمام شد؛ ایجنت متوقف شد. با شارژ اشتراک، ادامه‌ی کار را بزنید.');
+                $state = $this->log($state, 'error', 'Out of credits; the agent stopped. Top up your plan, then press continue.');
                 $state['status'] = 'no_credit';
                 $state['current'] = null;
                 $audit->update(['autofix' => $state]);
@@ -267,7 +267,7 @@ class SeoAutoFixService
             }
 
             try {
-                $fix = $this->fixes->prepare($issue, $site) ?? throw new RuntimeException('دیگر از اینجا قابل رفع نیست.');
+                $fix = $this->fixes->prepare($issue, $site) ?? throw new RuntimeException('This can no longer be fixed from here.');
                 $issue->update(['fix_status' => SeoAuditIssue::FIX_GENERATING, 'fix_error' => null, 'fix' => $fix]);
                 $this->fixes->generate($issue);
                 $issue->refresh();
@@ -285,7 +285,7 @@ class SeoAutoFixService
                 $issue->update(['fix_status' => SeoAuditIssue::FIX_FAILED, 'fix_error' => Str::limit($e->getMessage(), 600)]);
                 $state['skipped'] = ($state['skipped'] ?? 0) + 1;
                 $state = $this->bumpStep($state, $type, 'skipped');
-                $state = $this->log($state, 'skip', 'رد شد: «'.$where.'» — '.Str::limit($e->getMessage(), 160), $where);
+                $state = $this->log($state, 'skip', 'Skipped: "'.$where.'" — '.Str::limit($e->getMessage(), 160), $where);
             } catch (SiteUnreachableException $e) {
                 // سایت ما را محدود کرده یا جواب نمی‌دهد (مثلاً 429 بعد از چند ده درخواست): بقیه‌ی صف را نمی‌سوزانیم؛
                 // همین مورد به صف برمی‌گردد و ایجنت صبر می‌کند
@@ -295,9 +295,9 @@ class SeoAutoFixService
                 $state['current'] = null;
 
                 if ($wait === null) {
-                    $state = $this->log($state, 'error', 'سایت چند بار پشت‌سرهم جواب نداد یا درخواست‌ها را محدود کرد؛ ایجنت ایستاد. '.count($state['queue']).' مورد دست‌نخورده ماند؛ کمی بعد دوباره «رفع با هوش مصنوعی» را بزنید. '.Str::limit($e->getMessage(), 160));
+                    $state = $this->log($state, 'error', 'The site did not respond or rate-limited requests several times in a row; the agent stopped. '.count($state['queue']).' items were left untouched; press "Fix with AI" again a little later. '.Str::limit($e->getMessage(), 160));
                     $state['status'] = 'failed';
-                    $state['error'] = 'سایت جواب نداد یا درخواست‌ها را محدود کرد (فایروال یا محدودیت هاست). کارهای انجام‌شده سر جایشان هستند؛ کمی بعد دوباره امتحان کنید.';
+                    $state['error'] = 'The site did not respond or rate-limited requests (firewall or hosting limit). Changes already made stay in place; try again a little later.';
                     $state['queue'] = [];
                     $state['finished_at'] = now()->toIso8601String();
                     $audit->update(['autofix' => $state]);
@@ -306,7 +306,7 @@ class SeoAutoFixService
                 }
 
                 $state['waits'] = ($state['waits'] ?? 0) + 1;
-                $state = $this->log($state, 'info', 'سایت فعلاً جواب نمی‌دهد یا درخواست‌ها را محدود کرده؛ '.intdiv($wait, 60).' دقیقه صبر می‌کنیم و ادامه می‌دهیم.');
+                $state = $this->log($state, 'info', 'The site is not responding or is rate-limiting requests; waiting '.intdiv($wait, 60).' minutes before continuing.');
                 $audit->update(['autofix' => $state]);
 
                 return $wait;
@@ -326,7 +326,7 @@ class SeoAutoFixService
 
         // پایان: سایت دوباره اسکن می‌شود تا اثر واقعی تغییرات دیده شود
         $state['current'] = null;
-        $state = $this->log($state, 'info', 'همه‌ی تغییرها اعمال شد. سایت دوباره اسکن می‌شود تا نتیجه تأیید شود…');
+        $state = $this->log($state, 'info', 'All changes applied. The site is being rescanned to confirm the result…');
         $audit->update(['autofix' => $state]);
         $this->warmCache($audit, (array) ($state['applied_ids'] ?? []));
 
@@ -369,7 +369,7 @@ class SeoAutoFixService
         }
     }
 
-    public const ALREADY_FIXED ='این ایرادها را یوتیکس قبلاً روی سایت رفع کرده و دوباره انجام (و حساب) نمی‌شوند. اگر هنوز دیده می‌شوند، معمولاً کش سایت (مثل LiteSpeed یا WP Rocket) نسخه‌ی قدیمی را نشان می‌دهد: کش را پاک کنید و دوباره اسکن کنید.';
+    public const ALREADY_FIXED ='Sevof already fixed these issues on the site; they are not redone (or charged) again. If they still show up, the site cache (such as LiteSpeed or WP Rocket) is usually serving an old copy: clear the cache and scan again.';
 
     protected static function stopKey(SeoAudit $audit): string
     {
@@ -423,9 +423,9 @@ class SeoAutoFixService
             }
             try {
                 $this->fixes->revert($issue);
-                $state = $this->log($state, 'info', 'برگردانده شد: '.(self::STEPS[$issue->fix['type'] ?? ''] ?? '').' — '.($issue->page ? self::shortPath($issue->page->url) : 'کل سایت'));
+                $state = $this->log($state, 'info', 'Reverted: '.(self::STEPS[$issue->fix['type'] ?? ''] ?? '').' — '.($issue->page ? self::shortPath($issue->page->url) : 'Whole site'));
             } catch (Throwable $e) {
-                $state = $this->log($state, 'error', 'برگرداندن ناموفق: '.Str::limit($e->getMessage(), 160));
+                $state = $this->log($state, 'error', 'Revert failed: '.Str::limit($e->getMessage(), 160));
             }
             $audit->update(['autofix' => $state]);
         }
@@ -446,7 +446,7 @@ class SeoAutoFixService
         // ایجنتی که ۳۰ دقیقه هیچ پیشرفتی نداشته متوقف شده است (Jobش از دست رفته)؛ دوباره قابل شروع است
         if (in_array($state['status'] ?? null, ['running', 'reverting'], true) && $audit->updated_at?->lt(now()->subMinutes(SeoAuditService::STALE_MINUTES))) {
             $state['status'] = 'failed';
-            $state['error'] = 'ایجنت متوقف شد و ادامه پیدا نکرد. تغییرهای انجام‌شده سر جایشان هستند؛ می‌توانید برگردانید یا دوباره «رفع همه» را بزنید.';
+            $state['error'] = 'The agent stopped and did not resume. Changes already made stay in place; you can revert them or press "Fix all" again.';
             $state['current'] = null;
         }
 
@@ -468,13 +468,13 @@ class SeoAutoFixService
         $proposal = (array) ($fix['proposal'] ?? []);
 
         return match ($fix['type'] ?? null) {
-            'meta_title' => 'عنوان «'.$where.'» نوشته شد: «'.Str::limit((string) ($proposal['value'] ?? ''), 70).'»',
-            'meta_description' => 'توضیح «'.$where.'» نوشته شد: «'.Str::limit((string) ($proposal['value'] ?? ''), 90).'»',
-            'image_alt' => count((array) ($proposal['alts'] ?? [])).' تصویر در «'.$where.'» متن alt گرفت.',
-            'h1_demote' => 'تیترهای H1 اضافه‌ی «'.$where.'» به H2 تبدیل شد.',
-            'arabic_chars' => (int) ($proposal['count'] ?? 0).' حرف عربی در «'.$where.'» فارسی شد.',
-            'image_dimensions' => count((array) ($proposal['dimensions'] ?? [])).' تصویر در «'.$where.'» ابعاد گرفت.',
-            default => (string) ($proposal['summary'] ?? 'انجام شد.'),
+            'meta_title' => 'Title for "'.$where.'" written: "'.Str::limit((string) ($proposal['value'] ?? ''), 70).'"',
+            'meta_description' => 'Description for "'.$where.'" written: "'.Str::limit((string) ($proposal['value'] ?? ''), 90).'"',
+            'image_alt' => count((array) ($proposal['alts'] ?? [])).' images on "'.$where.'" got alt text.',
+            'h1_demote' => 'Extra H1 headings on "'.$where.'" were turned into H2.',
+            'arabic_chars' => (int) ($proposal['count'] ?? 0).' Arabic letters on "'.$where.'" were converted to Persian.',
+            'image_dimensions' => count((array) ($proposal['dimensions'] ?? [])).' images on "'.$where.'" got dimensions.',
+            default => (string) ($proposal['summary'] ?? 'Done.'),
         };
     }
 
@@ -501,6 +501,6 @@ class SeoAutoFixService
     {
         $path = rawurldecode((string) parse_url($url, PHP_URL_PATH));
 
-        return $path === '' || $path === '/' ? 'صفحه‌ی اصلی' : Str::limit(rtrim($path, '/'), 60);
+        return $path === '' || $path === '/' ? 'Home page' : Str::limit(rtrim($path, '/'), 60);
     }
 }

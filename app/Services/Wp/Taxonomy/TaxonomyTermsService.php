@@ -12,7 +12,7 @@ use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
- * خواندن و نوشتن دسته‌بندی/برند/برچسب سایت از طریق افزونه‌ی یوتیکس.
+ * خواندن و نوشتن دسته‌بندی/برند/برچسب سایت از طریق افزونه‌ی Sevof.
  *
  * سمت پلاگین (۱.۱۶.۰ به بالا):
  *   GET  sevof-connector/v1/taxonomies                 → فهرست taxonomyهای موجود سایت
@@ -21,7 +21,7 @@ use RuntimeException;
  */
 class TaxonomyTermsService
 {
-    public const MIN_PLUGIN_VERSION = '1.16.0';
+    public const MIN_PLUGIN_VERSION = '1.1.0';
 
     protected const PATH = '/index.php?rest_route=/sevof-connector/v1/taxonomies';
 
@@ -40,11 +40,11 @@ class TaxonomyTermsService
         $connection = $site->connection;
 
         if (! $connection || ! $connection->isConnected()) {
-            return 'این سایت هنوز به وردپرس متصل نشده است. ابتدا از بخش «اتوماسیون» افزونه‌ی یوتیکس را نصب و سایت را متصل کنید.';
+            return 'This site is not connected to WordPress yet. First install the Sevof Connector plugin and connect the site from the Automation section.';
         }
 
         if (version_compare((string) $connection->plugin_version, self::MIN_PLUGIN_VERSION, '<')) {
-            return 'افزونه‌ی یوتیکس روی سایت قدیمی است؛ برای سئوی دسته‌بندی‌ها نسخه‌ی '.self::MIN_PLUGIN_VERSION.' یا بالاتر را نصب کنید.';
+            return 'The Sevof Connector plugin on the site is outdated; category SEO needs version '.self::MIN_PLUGIN_VERSION.' or later.';
         }
 
         return null;
@@ -175,7 +175,7 @@ class TaxonomyTermsService
     protected function request(?SiteConnection $connection, string $method, string $path, string $signingPath, array $payload = []): array
     {
         if (! $connection) {
-            throw new RuntimeException('این سایت به وردپرس متصل نیست.');
+            throw new RuntimeException('This site is not connected to WordPress.');
         }
 
         $result = $this->publisher->signedRequest($connection, $method, $path, $payload, $signingPath);
@@ -184,18 +184,18 @@ class TaxonomyTermsService
             if (! is_array($result['body'] ?? null)) {
                 Log::warning('taxonomy_terms.non_json_response', ['url' => $connection->wp_url.$path, 'status' => $result['status_code'] ?? null]);
 
-                throw new RuntimeException('سایت به‌جای پاسخ افزونه یک صفحه‌ی HTML برگرداند؛ احتمالاً افزونه‌ی کش یا فایروال مسیر rest_route را کش یا مسدود کرده است.');
+                throw new RuntimeException('The site returned an HTML page instead of the plugin response; a cache plugin or firewall is probably caching or blocking the rest_route path.');
             }
 
             return $result['body'];
         }
 
         if (($result['status_code'] ?? 0) === 404 && ($result['body']['code'] ?? '') === 'rest_no_route') {
-            throw new RuntimeException('افزونه‌ی یوتیکس روی سایت این قابلیت را ندارد؛ آن را به نسخه‌ی '.self::MIN_PLUGIN_VERSION.' یا بالاتر به‌روز کنید.');
+            throw new RuntimeException('The Sevof Connector plugin on the site does not support this; update it to version '.self::MIN_PLUGIN_VERSION.' or later.');
         }
 
         throw new (SiteUnreachableException::matches($result) ? SiteUnreachableException::class : RuntimeException::class)(
-            'ارتباط با سایت ناموفق بود: '.Str::limit((string) ($result['message'] ?? 'خطای نامشخص'), 300)
+            'Could not reach the site: '.Str::limit((string) ($result['message'] ?? 'unknown error'), 300)
         );
     }
 }

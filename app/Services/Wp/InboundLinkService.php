@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * مقاله‌ی تازه‌ی یوتیکس از چند پست قدیمی و مرتبط خود سایت لینک می‌گیرد، تا گوگل از صفحه‌هایی که قبلاً
+ * مقاله‌ی تازه‌ی Sevof از چند پست قدیمی و مرتبط خود سایت لینک می‌گیرد، تا گوگل از صفحه‌هایی که قبلاً
  * می‌شناسد به آن برسد (مقاله‌ی بی‌لینک «یتیم» است و دیر یا هرگز ایندکس نمی‌شود).
  *
  * در هر پست فقط یک لینک: اول همان عبارت کلیدی مقاله اگر عیناً در یک پاراگراف پست هست (بدون AI)،
@@ -101,7 +101,7 @@ class InboundLinkService
 
         $related = collect($article->idea?->relatedLinks ?? [])->pluck('url');
         $topic = implode(' ', array_filter([$article->title, $article->focus_keyword, collect($article->outline ?? [])->pluck('heading')->implode(' ')]));
-        // فقط پست‌ها: مقاله‌های یوتیکس (که خودشان یتیم‌اند و در رتبه‌بندی بالا می‌آیند) جای پست‌ها را نگیرند
+        // فقط پست‌ها: مقاله‌های Sevof (که خودشان یتیم‌اند و در رتبه‌بندی بالا می‌آیند) جای پست‌ها را نگیرند
         $similar = collect($this->candidates->forPage($site, $url, $topic, onlyKind: 'post'))->pluck('url');
 
         return $related->concat($similar)

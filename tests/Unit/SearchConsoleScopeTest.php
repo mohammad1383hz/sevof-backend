@@ -63,7 +63,7 @@ class SearchConsoleScopeTest extends TestCase
             $this->complete('https://www.googleapis.com/auth/userinfo.email openid');
             $this->fail('expected an exception');
         } catch (RuntimeException $e) {
-            $this->assertStringContainsString('تیک', $e->getMessage());
+            $this->assertStringContainsString('tick every option', $e->getMessage());
         }
 
         $connection = GoogleSearchConsoleConnection::first();

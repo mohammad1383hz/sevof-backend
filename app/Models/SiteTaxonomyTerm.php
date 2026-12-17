@@ -9,19 +9,19 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Models\Taxonomy\TaxonomySeoOptimization;
 
 /**
- * یک دسته‌بندی / برند / برچسب سایت، همگام‌شده از افزونه‌ی یوتیکس.
+ * A site category / brand / tag, synced from the Sevof Connector plugin.
  */
 class SiteTaxonomyTerm extends Model
 {
-    /** taxonomyهایی که پشتیبانی می‌شوند؛ کلید = نام taxonomy در وردپرس. */
+    /** Supported taxonomies; key = WordPress taxonomy name. */
     public const LABELS = [
-        'product_cat' => 'دسته‌بندی محصولات',
-        'product_brand' => 'برند',
-        'pwb-brand' => 'برند',
-        'yith_product_brand' => 'برند',
-        'product_tag' => 'برچسب محصول',
-        'category' => 'دسته‌بندی مطالب',
-        'post_tag' => 'برچسب مطالب',
+        'product_cat' => 'Product categories',
+        'product_brand' => 'Brand',
+        'pwb-brand' => 'Brand',
+        'yith_product_brand' => 'Brand',
+        'product_tag' => 'Product tag',
+        'category' => 'Post categories',
+        'post_tag' => 'Post tag',
     ];
 
     protected $guarded = [];

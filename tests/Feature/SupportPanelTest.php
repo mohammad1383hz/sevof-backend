@@ -35,6 +35,7 @@ class SupportPanelTest extends TestCase
 
     public function test_support_panel_flow(): void
     {
+        $this->withoutVite();
         $boss = Admin::create(['name' => 'Boss', 'username' => 'boss', 'password' => 'secret123', 'role' => 'super_admin']);
         $pro = Plan::create(['name' => 'Pro', 'slug' => 'pro']);
         $user = User::forceCreate(['name' => 'Ali', 'phone' => '09120000000', 'email' => 'a@example.test']);

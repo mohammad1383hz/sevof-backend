@@ -85,7 +85,7 @@ class PageProductGapDetectionService
             'tags' => $this->tags($raw),
             'images' => $this->images($raw, $product->images ?? null),
             'attributes' => $attributes,
-            // HTML خود فروشنده (بدون بلوک‌های یوتیکس) تا متن تازه با همان ساختار و قالب نوشته شود
+            // HTML خود فروشنده (بدون بلوک‌های Sevof) تا متن تازه با همان ساختار و قالب نوشته شود
             'style_sample' => trim((string) preg_replace(
                 '#<!--sevof-desc-->.*?<!--/sevof-desc-->#su',
                 '',
@@ -141,7 +141,7 @@ class PageProductGapDetectionService
         }
 
         if (! $seoDone) {
-            // مقادیر فعلی افزونه‌ی سئوی سایت (Rank Math/Yoast/...) از پلاگین یوتیکس؛ اگر نیامد (پلاگین قدیمی) نامعلوم = ناقص
+            // مقادیر فعلی افزونه‌ی سئوی سایت (Rank Math/Yoast/...) از پلاگین Sevof؛ اگر نیامد (پلاگین قدیمی) نامعلوم = ناقص
             $seo = (array) ($snapshot['existing_seo'] ?? []);
 
             if (trim((string) ($seo['meta_title'] ?? '')) === '') {

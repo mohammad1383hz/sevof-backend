@@ -100,9 +100,9 @@ class SeoAuditFixService
         $siteSeo = $this->siteSeoReady[$site->id] ??= (bool) $this->siteSeo->connection($site);
 
         if (in_array($type, IssueCatalog::SITE_FIXES, true)) {
-            // سئوی پایه‌ی یوتیکس فقط برای سایت بدون افزونه‌ی سئو؛ با Yoast/Rank Math همان‌ها خروجی را می‌سازند
+            // سئوی پایه‌ی Sevof فقط برای سایت بدون افزونه‌ی سئو؛ با Yoast/Rank Math همان‌ها خروجی را می‌سازند
             if ($type === 'seo_essentials' && ($seoPlugin = $this->auditWp($issue)['seo_plugin'] ?? null) !== null) {
-                return ['reason' => 'این بخش را افزونه‌ی سئوی سایت ('.$seoPlugin.') می‌سازد؛ در تنظیمات «اجتماعی» و «پیشرفته»ی همان افزونه روشنش کنید.'] + $result;
+                return ['reason' => 'Your SEO plugin ('.$seoPlugin.') outputs this; turn it on in that plugin\'s "Social" and "Advanced" settings.'] + $result;
             }
 
             return $siteSeo ? ['fixable' => true, 'via' => 'site'] + $result : $this->needsPlugin($site, $result);
@@ -113,7 +113,7 @@ class SeoAuditFixService
         }
 
         if (in_array($type, ['meta_title', 'meta_description'], true) && PageAnalyzer::isPaginated($issue->page->final_url ?? $issue->page->url)) {
-            return ['reason' => 'این صفحه‌ی دوم به بعدِ یک فهرست است؛ عنوان و توضیحش از صفحه‌ی اول همان فهرست ساخته می‌شود و جدا نوشته نمی‌شود.'] + $result;
+            return ['reason' => 'This is page 2 or later of a listing; its title and description come from the first page of the listing and are not written separately.'] + $result;
         }
 
         if ($siteSeo && in_array($type, ['meta_title', 'meta_description'], true)) {
@@ -147,11 +147,11 @@ class SeoAuditFixService
         $post = $hash ? ($targets['posts'][$hash] ?? null) : null;
 
         if (! $post) {
-            return ['reason' => 'این صفحه (برگه، دسته یا صفحه‌ی اصلی) در فهرست نوشته‌های سایت نیست و از قالب یا تنظیمات وردپرس ساخته می‌شود؛ طبق راهنما دستی اصلاحش کنید. اگر نوشته‌ی جدید است، فهرست «مقاله‌های گذشته» را دوباره از سایت بخوانید.'] + $result;
+            return ['reason' => 'This page (a page, category or the home page) is not in the site\'s post list and is built by the theme or site settings; fix it manually using the guide. If it is a new post, reload the "Past articles" list from the site.'] + $result;
         }
 
         if ($post->editable === false && ! in_array($type, ['meta_title', 'meta_description'], true)) {
-            return ['reason' => 'متن این نوشته با صفحه‌ساز ساخته شده و از اینجا ویرایش نمی‌شود.'] + $result;
+            return ['reason' => 'This post was built with a page builder and cannot be edited from here.'] + $result;
         }
 
         return ['fixable' => true, 'via' => 'wp_post'] + $result;
@@ -183,7 +183,7 @@ class SeoAuditFixService
         }
 
         if (in_array($type, ['meta_title', 'meta_description'], true) && PageAnalyzer::isPaginated($url)) {
-            return ['reason' => 'این صفحه‌ی دوم به بعدِ یک فهرست است؛ عنوان و توضیحش از صفحه‌ی اول همان فهرست ساخته می‌شود و جدا نوشته نمی‌شود.'] + $result;
+            return ['reason' => 'This is page 2 or later of a listing; its title and description come from the first page of the listing and are not written separately.'] + $result;
         }
 
         if (in_array($type, ['h1_demote', 'arabic_chars', 'image_dimensions'], true) && ShopifySeoService::contentField($target['kind']) === null) {
@@ -196,17 +196,17 @@ class SeoAuditFixService
     protected function needsPlugin(Site $site, array $result, string $minVersion = SiteSeoService::MIN_PLUGIN_VERSION): array
     {
         if ($this->siteSeo->outdated($site, $minVersion)) {
-            return ['reason' => 'برای رفع خودکار این مورد، افزونه‌ی یوتیکس را به نسخه‌ی '.$minVersion.' یا بالاتر به‌روز کنید.', 'plugin_outdated' => true] + $result;
+            return ['reason' => 'To fix this automatically, update the Sevof Connector plugin to version '.$minVersion.' or later.', 'plugin_outdated' => true] + $result;
         }
 
-        return ['reason' => $site->connection?->isConnected()
-            ? 'این مورد فعلاً فقط برای سایت‌های وردپرسی خودکار رفع می‌شود؛ راهنمای هوش مصنوعی را ببینید.'
-            : 'برای رفع خودکار، سایت وردپرسی‌تان را با افزونه‌ی یوتیکس وصل کنید.'] + $result;
+        return ['reason' => $site->shopifyConnection?->isConnected()
+            ? 'This item can only be fixed automatically on WordPress sites for now; see the AI guide.'
+            : 'To fix this automatically, connect your WordPress site with the Sevof Connector plugin.'] + $result;
     }
 
     /**
-     * اگر سایت با آخرین افزونه‌ی یوتیکس وصل باشد، یوتیکس این ایراد را خودش رفع می‌کند؟
-     * برای اینکه حتی پیش از اتصال، کاربر ببیند یوتیکس چه چیزهایی را برایش درست می‌کند.
+     * اگر سایت با آخرین افزونه‌ی Sevof وصل باشد، Sevof این ایراد را خودش رفع می‌کند؟
+     * برای اینکه حتی پیش از اتصال، کاربر ببیند Sevof چه چیزهایی را برایش درست می‌کند.
      */
     public function couldFix(SeoAuditIssue $issue, Site $site): bool
     {
@@ -244,7 +244,7 @@ class SeoAuditFixService
 
     /** کلید یک تغییر: چند ایراد که یک چیز را عوض می‌کنند (مثلاً عنوان کوتاه + عنوان بدون برند) یک بار رفع می‌شوند. */
     /**
-     * تغییرهایی که یوتیکس در اسکن‌های قبلی همین سایت انجام داده (یا انجامش اثری نداشت)؛
+     * تغییرهایی که Sevof در اسکن‌های قبلی همین سایت انجام داده (یا انجامش اثری نداشت)؛
      * اگر ایراد باز هم دیده شود (کش سایت، قالب ثابت) دوباره ساخته و کریدیتش کم نمی‌شود.
      *
      * @return array<string, true> کلید repeatKey
@@ -363,7 +363,7 @@ class SeoAuditFixService
         }
 
         $posts = [];
-        // مقاله‌ی خود یوتیکس (managed = true) از اینجا رفع نمی‌شود؛ نسخه‌ی یوتیکس مرجع است و
+        // مقاله‌ی خود Sevof (managed = true) از اینجا رفع نمی‌شود؛ نسخه‌ی Sevof مرجع است و
         // ویرایش مستقیم پست، در «به‌روزرسانی مقاله» بعدی بازنویسی می‌شد.
         WordpressArticle::where('site_id', $site->id)->whereNotNull('wp_post_id')->whereNotNull('url')
             ->where(fn ($q) => $q->whereNull('managed')->orWhere('managed', false))
@@ -394,10 +394,10 @@ class SeoAuditFixService
      */
     public function queue(Site $site, iterable $issues, bool $fresh = false): array
     {
-        $user = $site->user ?? throw new RuntimeException('مالک سایت پیدا نشد.');
+        $user = $site->user ?? throw new RuntimeException('Site owner not found.');
 
         if (! $this->subscriptions->hasAvailableCredit($user)) {
-            throw new InsufficientCreditException('رفع ایرادها به اشتراک فعال با کریدیت نیاز دارد. پیدا کردن ایرادها همیشه رایگان است.');
+            throw new InsufficientCreditException('Fixing issues needs an active plan with credits. Finding issues is always free.');
         }
 
         $queued = 0;
@@ -453,7 +453,7 @@ class SeoAuditFixService
 
         if ($via === 'shopify') {
             if (! $this->subscriptions->hasAvailableCredit($user)) {
-                throw new InsufficientCreditException('کریدیت کافی برای رفع ایراد ندارید.');
+                throw new InsufficientCreditException('You do not have enough credits to fix this issue.');
             }
 
             app()->bind('current_ai_user', fn () => $user);
@@ -464,11 +464,11 @@ class SeoAuditFixService
 
         if ($via !== 'wp_post') {
             if (! $this->subscriptions->hasAvailableCredit($user)) {
-                throw new InsufficientCreditException('کریدیت کافی برای رفع ایراد ندارید.');
+                throw new InsufficientCreditException('You do not have enough credits to fix this issue.');
             }
 
             app()->bind('current_ai_user', fn () => $user);
-            $connection = $this->siteSeo->connection($site) ?? throw new RuntimeException('اتصال افزونه‌ی یوتیکس (نسخه‌ی '.SiteSeoService::MIN_PLUGIN_VERSION.' به بعد) برقرار نیست.');
+            $connection = $this->siteSeo->connection($site) ?? throw new RuntimeException('The Sevof Connector plugin (version '.SiteSeoService::MIN_PLUGIN_VERSION.' or later) is not connected.');
             $proposal = match ($via) {
                 'site' => $this->proposeSite($issue, $site, $connection),
                 'site_media' => $this->proposeMediaAlts($issue, $site, $this->mediaAltTargets($issue, $connection)),
@@ -479,11 +479,11 @@ class SeoAuditFixService
             return;
         }
 
-        $post = WordpressArticle::find($issue->fix['post_id'] ?? 0) ?? throw new RuntimeException('نوشته‌ی این صفحه دیگر در فهرست نیست.');
-        $connection = $this->posts->connection($site) ?? throw new RuntimeException('اتصال وردپرس برقرار نیست.');
+        $post = WordpressArticle::find($issue->fix['post_id'] ?? 0) ?? throw new RuntimeException('This page\'s post is no longer in the list.');
+        $connection = $this->posts->connection($site) ?? throw new RuntimeException('WordPress is not connected.');
 
         if (! $this->subscriptions->hasAvailableCredit($user)) {
-            throw new InsufficientCreditException('کریدیت کافی برای رفع ایراد ندارید.');
+            throw new InsufficientCreditException('You do not have enough credits to fix this issue.');
         }
 
         $remote = $this->posts->fetch($connection, (int) $post->wp_post_id);
@@ -493,11 +493,11 @@ class SeoAuditFixService
         $current = ['meta_title' => (string) ($remote['seo']['meta_title'] ?? ''), 'meta_description' => (string) ($remote['seo']['meta_description'] ?? '')];
 
         if (in_array($type, ['meta_title', 'meta_description'], true) && ! $seoPlugin) {
-            throw new RuntimeException('روی سایت افزونه‌ی سئو (Yoast یا Rank Math) فعال نیست؛ عنوان و توضیحات گوگل بدون آن قابل تنظیم نیست. یکی از این دو را نصب کنید.');
+            throw new RuntimeException('No SEO plugin (Yoast or Rank Math) is active on the site, so the Google title and description cannot be set. Install one of them.');
         }
 
         if (! in_array($type, ['meta_title', 'meta_description'], true) && empty($remote['editable'])) {
-            throw new RuntimeException('متن این نوشته با صفحه‌ساز ساخته شده و از اینجا ویرایش نمی‌شود.');
+            throw new RuntimeException('This post was built with a page builder and cannot be edited from here.');
         }
 
         app()->bind('current_ai_user', fn () => $user);
@@ -508,7 +508,7 @@ class SeoAuditFixService
             'h1_demote' => $this->proposeH1($content),
             'arabic_chars' => $this->proposeArabic($content, $seoPlugin ? $current : []),
             'image_dimensions' => $this->proposeDimensions($content, $issue->page->final_url ?? $issue->page->url),
-            default => throw new RuntimeException('این ایراد رفع خودکار ندارد.'),
+            default => throw new RuntimeException('This issue has no automatic fix.'),
         };
 
         $issue->update([
@@ -536,7 +536,7 @@ class SeoAuditFixService
             'h1_demote' => $this->proposeH1($content),
             'arabic_chars' => $this->proposeArabic($content, $meta),
             'image_dimensions' => $this->proposeDimensions($content, (string) $issue->fix['url']),
-            default => throw new RuntimeException('این ایراد رفع خودکار ندارد.'),
+            default => throw new RuntimeException('This issue has no automatic fix.'),
         };
     }
 
@@ -582,7 +582,7 @@ class SeoAuditFixService
         return $this->proposeMeta($issue, $site, $field, $current, (string) ($data['excerpt'] ?? ''), (string) ($remote['title'] ?? ($data['h1'][0] ?? $data['title'] ?? '')), ($remote['type'] ?? '') === 'home');
     }
 
-    /** تنظیمات کل سایت: دیده شدن در گوگل، سئوی پایه‌ی یوتیکس، نام و شعار سایت. */
+    /** تنظیمات کل سایت: دیده شدن در گوگل، سئوی پایه‌ی Sevof، نام و شعار سایت. */
     protected function proposeSite(SeoAuditIssue $issue, Site $site, SiteConnection $connection): array
     {
         $status = $this->siteSeo->status($connection);
@@ -590,23 +590,23 @@ class SeoAuditFixService
         switch ($issue->fix['type']) {
             case 'site_visibility':
                 if (($status['search_visible'] ?? true) !== false) {
-                    throw new RuntimeException('دیده شدن سایت در تنظیمات وردپرس روشن است؛ noindex صفحه‌ی اصلی از افزونه‌ی سئو یا قالب می‌آید. در افزونه‌ی سئو، صفحه‌ی اصلی را روی «ایندکس» بگذارید.');
+                    throw new RuntimeException('Search engine visibility is already on in WordPress; the home page noindex comes from the SEO plugin or the theme. Set the home page to "index" in your SEO plugin.');
                 }
 
-                return ['values' => ['search_visible' => true], 'summary' => 'گزینه‌ی «جلوگیری از ایندکس شدن» وردپرس خاموش می‌شود تا گوگل بتواند همه‌ی صفحه‌ها، از جمله صفحه‌ی اصلی، را ببیند.'];
+                return ['values' => ['search_visible' => true], 'summary' => 'WordPress\'s "Discourage search engines" option will be turned off so Google can see every page, including the home page.'];
 
             case 'seo_essentials':
                 if (($status['seo_plugin'] ?? null) !== null) {
-                    throw new RuntimeException('روی سایت افزونه‌ی سئو فعال است؛ یوتیکس از همان استفاده می‌کند.');
+                    throw new RuntimeException('An SEO plugin is active on the site; Sevof uses it.');
                 }
 
-                return ['values' => ['essentials' => true], 'summary' => 'سئوی پایه‌ی یوتیکس روشن می‌شود: توضیحات متا، تگ‌های اشتراک‌گذاری، نام سایت برای گوگل و نقشه‌ی سایت، بدون نیاز به افزونه‌ی دیگر.'];
+                return ['values' => ['essentials' => true], 'summary' => 'Sevof\'s SEO essentials will be turned on: meta descriptions, social sharing tags, the site name for Google and a sitemap, with no other plugin needed.'];
 
             case 'site_identity':
                 return $this->proposeIdentity($issue, $site, $status);
         }
 
-        throw new RuntimeException('این ایراد رفع خودکار ندارد.');
+        throw new RuntimeException('This issue has no automatic fix.');
     }
 
     /** نام برند (همان چیزی که مردم جستجو می‌کنند)، نام جایگزین و شعار؛ با هوش مصنوعی و از روی خود سایت. */
@@ -645,7 +645,7 @@ class SeoAuditFixService
         $name = $clean($result['site_name'] ?? '', 60) ?: $blogname;
 
         if ($name === '') {
-            throw new RuntimeException('هوش مصنوعی نام قابل‌استفاده‌ای نساخت؛ دوباره امتحان کنید.');
+            throw new RuntimeException('The AI did not produce a usable name; please try again.');
         }
 
         $values = ['site_name' => $name, 'alternate_name' => $clean($result['alternate_name'] ?? '', 60)];
@@ -656,14 +656,14 @@ class SeoAuditFixService
         if ($genericName) {
             $values['blogname'] = $name;
         }
-        // بدون افزونه‌ی سئو، نام سایت فقط با سئوی پایه‌ی یوتیکس به Schema می‌رسد
+        // بدون افزونه‌ی سئو، نام سایت فقط با سئوی پایه‌ی Sevof به Schema می‌رسد
         if (($status['seo_plugin'] ?? null) === null) {
             $values['essentials'] = true;
         }
 
         return [
             'values' => $values,
-            'summary' => 'نام سایت برای گوگل «'.$name.'»'.($values['alternate_name'] !== '' ? ' (یا «'.$values['alternate_name'].'»)' : '').($newTagline !== '' ? ' و شعار «'.$newTagline.'»' : '').' تنظیم می‌شود.',
+            'summary' => 'The site name for Google will be set to "'.$name.'"'.($values['alternate_name'] !== '' ? ' (or "'.$values['alternate_name'].'")' : '').($newTagline !== '' ? ' and the tagline to "'.$newTagline.'"' : '').'.',
         ];
     }
 
@@ -798,11 +798,11 @@ class SeoAuditFixService
         $value = self::persianLetters(trim((string) preg_replace('/\s+/u', ' ', strip_tags((string) ($result['value'] ?? '')))), $language);
 
         if ($value === '') {
-            throw new RuntimeException('هوش مصنوعی متن قابل‌استفاده‌ای نساخت؛ دوباره امتحان کنید.');
+            throw new RuntimeException('The AI did not produce usable text; please try again.');
         }
 
         if ($problem = $this->proposalProblem($value, $issue, $isTitle, $current, $pageTitle, $headings, $text)) {
-            throw new RuntimeException($problem.' تغییری اعمال نشد.');
+            throw new RuntimeException($problem.' Nothing was changed.');
         }
 
         if ($isTitle && $brandAppended) {
@@ -822,7 +822,7 @@ class SeoAuditFixService
         $digits = fn (string $t) => array_unique(preg_match_all('/\d+(?:\.\d+)?/', strtr($t, ['۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4', '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9', '٫' => '.', '/' => '.']), $m) ? $m[0] : []);
         $source = implode(' ', [$pageTitle, $current['meta_title'] ?? '', $current['meta_description'] ?? '', $headings, $text, rawurldecode((string) $issue->page?->url)]);
         if (array_diff($digits($value), $digits($source)) !== []) {
-            return 'متن پیشنهادی عددی داشت که در صفحه نیست.';
+            return 'The suggested text contained a number that is not on the page.';
         }
 
         if ($isTitle && $issue->code === 'title_long') {
@@ -831,7 +831,7 @@ class SeoAuditFixService
             // «خرید» یا «قیمت» اول عنوان کلمه‌ی کلیدی نیست؛ دو کلمه‌ی بعدش است
             $lead = implode(' ', array_slice(explode(' ', (string) preg_replace('/^(خرید|قیمت|فروش|بهترین)\s+(و\s+(خرید|قیمت|فروش)\s+)?/u', '', $before)), 0, 2));
             if (mb_strlen($lead) >= 4 && ! str_contains($norm($value), $lead)) {
-                return "عنوان کوتاه‌شده «{$lead}» را از ابتدای عنوان حذف کرده بود.";
+                return "The shortened title dropped \"{$lead}\" from the start of the title.";
             }
         }
 
@@ -853,7 +853,7 @@ class SeoAuditFixService
         }
 
         if ($images === []) {
-            throw new RuntimeException('تصاویر بدون alt این صفحه داخل متن نوشته نیستند (از قالب، اسلایدر یا ابزارک می‌آیند) و از اینجا ویرایش نمی‌شوند؛ alt را در کتابخانه‌ی رسانه‌ی وردپرس پر کنید.');
+            throw new RuntimeException('The images without alt on this page are not in the post content (they come from the theme, a slider or a widget) and cannot be edited from here; fill in the alt in the WordPress media library.');
         }
 
         return $this->aiAlts($issue, $site, (string) $post->title, $images);
@@ -873,7 +873,7 @@ class SeoAuditFixService
         }
 
         if ($images === []) {
-            throw new RuntimeException('تصویری برای نوشتن alt پیدا نشد.');
+            throw new RuntimeException('No image was found to write alt text for.');
         }
 
         return $this->aiAlts($issue, $site, (string) ($data['h1'][0] ?? $data['title'] ?? $issue->page->title ?? ''), $images);
@@ -895,7 +895,7 @@ class SeoAuditFixService
         if ($targets === []) {
             $issue->update(['fix' => (array) $issue->fix + ['no_effect' => true]]);
 
-            throw new SeoFixSkippedException('این تصاویر در کتابخانه‌ی رسانه از قبل alt دارند یا در آن نیستند؛ alt آن‌ها را قالب یا صفحه‌ساز (مثل المنتور) می‌نویسد. متن alt را در همان ویجت یا تنظیمات قالب وارد کنید. کریدیتی کم نشد.');
+            throw new SeoFixSkippedException('These images already have alt text in the media library or are not in it; the theme or page builder (such as Elementor) writes their alt. Enter the alt text in that widget or in the theme settings. No credits were used.');
         }
 
         return $targets;
@@ -1003,7 +1003,7 @@ class SeoAuditFixService
         }
 
         if ($alts === []) {
-            throw new RuntimeException('هوش مصنوعی متن alt نساخت؛ دوباره امتحان کنید.');
+            throw new RuntimeException('The AI did not produce alt text; please try again.');
         }
 
         return ['alts' => $alts];
@@ -1014,7 +1014,7 @@ class SeoAuditFixService
         $count = preg_match_all('/<h1\b/i', $content);
 
         if ($count === 0) {
-            throw new SeoFixSkippedException('H1 اضافه داخل متن نوشته نیست (از قالب یا ابزارک می‌آید)؛ تنظیمات قالب را بررسی کنید.');
+            throw new SeoFixSkippedException('The extra H1 is not in the post content (it comes from the theme or a widget); check the theme settings.');
         }
 
         return ['count' => $count];
@@ -1035,7 +1035,7 @@ class SeoAuditFixService
         }
 
         if ($count === 0) {
-            throw new RuntimeException('حروف عربی داخل متن نوشته یا عنوان/توضیح سئو نیست؛ احتمالاً از عنوان نوشته، قالب یا منو می‌آید. عنوان نوشته را در وردپرس اصلاح کنید.');
+            throw new RuntimeException('The Arabic letters are not in the post content or the SEO title/description; they probably come from the post title, the theme or a menu. Fix the post title in WordPress.');
         }
 
         return ['count' => $count, 'meta' => $metaAfter];
@@ -1054,7 +1054,7 @@ class SeoAuditFixService
         }
 
         if ($todo === []) {
-            throw new SeoFixSkippedException('تصاویر بدون ابعاد داخل متن نوشته نیستند (از قالب می‌آیند).');
+            throw new SeoFixSkippedException('The images without dimensions are not in the post content (they come from the theme).');
         }
 
         $dimensions = [];
@@ -1080,7 +1080,7 @@ class SeoAuditFixService
         }
 
         if ($dimensions === []) {
-            throw new RuntimeException('ابعاد تصاویر خوانده نشد (تصاویر باز نشدند).');
+            throw new RuntimeException('Could not read the image dimensions (the images did not load).');
         }
 
         return ['dimensions' => $dimensions];
@@ -1103,7 +1103,7 @@ class SeoAuditFixService
         }
 
         if (($fix['via'] ?? 'wp_post') !== 'wp_post') {
-            $connection = $this->siteSeo->connection($site) ?? throw new RuntimeException('اتصال افزونه‌ی یوتیکس برقرار نیست.');
+            $connection = $this->siteSeo->connection($site) ?? throw new RuntimeException('The Sevof Connector plugin is not connected.');
             $proposal = (array) ($fix['proposal'] ?? []);
 
             if ($fix['via'] === 'site') {
@@ -1115,13 +1115,13 @@ class SeoAuditFixService
                 if ($changed === []) {
                     $issue->update(['fix' => $fix + ['no_effect' => true]]);
 
-                    throw new SeoFixSkippedException('این تصاویر در کتابخانه‌ی رسانه از قبل alt دارند یا در آن نیستند؛ alt آن‌ها را قالب یا صفحه‌ساز (مثل المنتور) می‌نویسد. متن alt را در همان ویجت یا تنظیمات قالب وارد کنید.');
+                    throw new SeoFixSkippedException('These images already have alt text in the media library or are not in it; the theme or page builder (such as Elementor) writes their alt. Enter the alt text in that widget or in the theme settings.');
                 }
                 $response['previous'] = ['alts' => array_map(fn (array $r) => ['url' => $r['url'], 'alt' => (string) ($r['previous'] ?? '')], $changed)];
             } else {
                 $value = trim((string) ($proposal['value'] ?? ''));
                 if ($value === '') {
-                    throw new RuntimeException('متن پیشنهادی خالی است.');
+                    throw new RuntimeException('The suggested text is empty.');
                 }
                 $response = $this->siteSeo->putMeta($connection, (string) $fix['url'], [$fix['type'] => $value]);
             }
@@ -1132,7 +1132,7 @@ class SeoAuditFixService
             return;
         }
         $post = WordpressArticle::findOrFail($fix['post_id'] ?? 0);
-        $connection = $this->posts->connection($site) ?? throw new RuntimeException('اتصال وردپرس برقرار نیست.');
+        $connection = $this->posts->connection($site) ?? throw new RuntimeException('WordPress is not connected.');
 
         // همیشه روی آخرین نسخه‌ی سایت اعمال می‌شود تا ویرایش‌های دیگر (حتی رفع‌های دیگر همین اسکن) پاک نشوند
         $remote = $this->posts->fetch($connection, (int) $post->wp_post_id);
@@ -1141,7 +1141,7 @@ class SeoAuditFixService
         [$newContent, $newMeta] = $this->transform($fix['type'], (array) ($fix['proposal'] ?? []), $content, $currentMeta);
 
         if ($newContent === $content && $newMeta === []) {
-            throw new RuntimeException('روی سایت چیزی برای تغییر نمانده؛ احتمالاً این ایراد قبلاً رفع شده است.');
+            throw new RuntimeException('There is nothing left to change on the site; this issue was probably already fixed.');
         }
 
         $result = $this->posts->update($connection, (int) $post->wp_post_id, ['content' => $newContent, 'expected_modified' => (string) ($remote['modified'] ?? '')] + $newMeta);
@@ -1177,7 +1177,7 @@ class SeoAuditFixService
         if (in_array($type, ['meta_title', 'meta_description'], true)) {
             $value = trim((string) ($proposal['value'] ?? ''));
             if ($value === '') {
-                throw new RuntimeException('متن پیشنهادی خالی است.');
+                throw new RuntimeException('The suggested text is empty.');
             }
             $fields[$seoKey[$type]] = $value;
             $before[$seoKey[$type]] = $entity[$seoKey[$type]];
@@ -1290,7 +1290,7 @@ class SeoAuditFixService
             $images = (array) ($fix['before']['images'] ?? []);
 
             if ($fields === [] && $images === []) {
-                throw new RuntimeException('نسخه‌ی قبلی این تغییر ذخیره نشده است.');
+                throw new RuntimeException('The previous version of this change was not saved.');
             }
 
             // an empty SEO title/description clears it, so the theme falls back to the resource title/description
@@ -1305,11 +1305,11 @@ class SeoAuditFixService
         }
 
         if (($fix['via'] ?? 'wp_post') !== 'wp_post') {
-            $connection = $this->siteSeo->connection($issue->audit->site) ?? throw new RuntimeException('اتصال افزونه‌ی یوتیکس برقرار نیست.');
+            $connection = $this->siteSeo->connection($issue->audit->site) ?? throw new RuntimeException('The Sevof Connector plugin is not connected.');
             $before = (array) ($fix['before']['values'] ?? []);
 
             if ($before === []) {
-                throw new RuntimeException('نسخه‌ی قبلی این تغییر ذخیره نشده است.');
+                throw new RuntimeException('The previous version of this change was not saved.');
             }
 
             match ($fix['via']) {
@@ -1323,11 +1323,11 @@ class SeoAuditFixService
             return;
         }
         $post = WordpressArticle::findOrFail($fix['post_id'] ?? 0);
-        $connection = $this->posts->connection($issue->audit->site) ?? throw new RuntimeException('اتصال وردپرس برقرار نیست.');
+        $connection = $this->posts->connection($issue->audit->site) ?? throw new RuntimeException('WordPress is not connected.');
         $before = (array) ($fix['before'] ?? []);
 
         if (($before['content'] ?? '') === '' || empty($fix['remote_modified'])) {
-            throw new RuntimeException('نسخه‌ی قبلی این تغییر ذخیره نشده است.');
+            throw new RuntimeException('The previous version of this change was not saved.');
         }
 
         $result = $this->posts->update($connection, (int) $post->wp_post_id, ['content' => (string) $before['content'], 'expected_modified' => (string) $fix['remote_modified']] + (array) ($before['meta'] ?? []));
@@ -1408,7 +1408,7 @@ class SeoAuditFixService
                 return [self::replaceArabicInHtml($content, $count), $meta];
         }
 
-        throw new RuntimeException('نوع رفع ناشناخته است.');
+        throw new RuntimeException('Unknown fix type.');
     }
 
     protected function assertOk(array $result): void
@@ -1418,10 +1418,10 @@ class SeoAuditFixService
         }
 
         if (($result['status_code'] ?? 0) === 409) {
-            throw new RuntimeException('این نوشته همین الان در وردپرس ویرایش شد؛ برای اینکه تغییرات پاک نشود کاری انجام نشد. دوباره امتحان کنید.');
+            throw new RuntimeException('This post was just edited in WordPress; nothing was done so those edits are not lost. Please try again.');
         }
 
-        throw new (SiteUnreachableException::matches($result) ? SiteUnreachableException::class : RuntimeException::class)('ذخیره روی سایت ناموفق بود: '.Str::limit((string) ($result['message'] ?? 'خطای نامشخص'), 300));
+        throw new (SiteUnreachableException::matches($result) ? SiteUnreachableException::class : RuntimeException::class)('Saving to the site failed: '.Str::limit((string) ($result['message'] ?? 'unknown error'), 300));
     }
 
     // ===============================================================
@@ -1453,8 +1453,8 @@ class SeoAuditFixService
             return;
         }
 
-        if (! $this->subscriptions->hasAvailableCredit($site->user ?? throw new RuntimeException('مالک سایت پیدا نشد.'))) {
-            throw new InsufficientCreditException('راهنمای هوش مصنوعی به اشتراک فعال با کریدیت نیاز دارد. پیدا کردن ایرادها همیشه رایگان است.');
+        if (! $this->subscriptions->hasAvailableCredit($site->user ?? throw new RuntimeException('Site owner not found.'))) {
+            throw new InsufficientCreditException('The AI guide needs an active plan with credits. Finding issues is always free.');
         }
 
         $issue->update(['advice' => ['status' => 'generating']]);
@@ -1469,7 +1469,7 @@ class SeoAuditFixService
         $user = $site->user;
 
         if (! $this->subscriptions->hasAvailableCredit($user)) {
-            throw new InsufficientCreditException('کریدیت کافی ندارید.');
+            throw new InsufficientCreditException('You do not have enough credits.');
         }
 
         app()->bind('current_ai_user', fn () => $user);
@@ -1497,16 +1497,16 @@ class SeoAuditFixService
 
         $context = "ایراد: {$meta['title']} (کد {$issue->code}، شدت {$meta['severity']})\nتوضیح کلی: {$meta['description']}\n"
             .($meta['how'] ? "راه رفع عمومی: {$meta['how']}\n" : '')
-            ."سایت: {$site->domain} (".($site->connection?->isConnected() ? 'وردپرس متصل به یوتیکس' : 'اتصال CMS نامعلوم').")\n"
-            .($availability['fixable'] ? "این ایراد در یوتیکس دکمه‌ی رفع خودکار دارد؛ در قدم اول به آن اشاره کن.\n" : '')
+            ."سایت: {$site->domain} (".($site->shopifyConnection?->isConnected() ? 'Shopify store connected to Sevof' : ($site->connection?->isConnected() ? 'WordPress connected to Sevof' : 'CMS connection unknown')).")\n"
+            .($availability['fixable'] ? "This issue has an automatic fix button in Sevof; mention it in the first step.\n" : '')
             ."\nاطلاعات صفحه:\n".implode("\n", array_map(fn ($k, $v) => "- {$k}: ".Str::limit((string) $v, 400), array_keys($pageInfo), $pageInfo))
             ."\n\nجزئیات ایراد (JSON):\n".Str::limit(json_encode($issue->details, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 2500);
 
         $result = $this->writer->chat(
             model: $this->modelFor($site),
-            system: 'تو متخصص ارشد سئوی فنی و وردپرس هستی و به صاحب یک سایت فارسی‌زبان که برنامه‌نویس نیست کمک می‌کنی. فقط درباره‌ی همین ایراد و همین صفحه حرف بزن و از داده‌های داده‌شده (آدرس‌ها، مقادیر فعلی، زنجیره‌ها) مستقیم استفاده کن؛ کلی‌گویی نکن. '
+            system: 'تو متخصص ارشد سئوی فنی، وردپرس و Shopify هستی و به صاحب یک سایت فارسی‌زبان که برنامه‌نویس نیست کمک می‌کنی. فقط درباره‌ی همین ایراد و همین صفحه حرف بزن و از داده‌های داده‌شده (آدرس‌ها، مقادیر فعلی، زنجیره‌ها) مستقیم استفاده کن؛ کلی‌گویی نکن. '
                 .'summary: دو یا سه جمله که دقیقاً بگوید در این صفحه چه مشکلی هست و چه اثری روی گوگل و کاربر دارد. '
-                .'steps: ۳ تا ۷ قدم عملی و دقیق به ترتیب، با مسیر دقیق منوها در وردپرس/Yoast/Rank Math/هاست (مثلاً «پیشخوان ← تنظیمات ← خواندن»)؛ اگر مقدار پیشنهادی لازم است (عنوان، توضیح، آدرس مقصد ریدایرکت) خودش را بنویس. '
+                .'steps: ۳ تا ۷ قدم عملی و دقیق به ترتیب، با مسیر دقیق منوها در وردپرس/Yoast/Rank Math/هاست یا پنل ادمین Shopify، هر کدام که سایت دارد (مثلاً «پیشخوان ← تنظیمات ← خواندن»)؛ اگر مقدار پیشنهادی لازم است (عنوان، توضیح، آدرس مقصد ریدایرکت) خودش را بنویس. '
                 .'code: اگر رفع به کد نیاز دارد (قانون ریدایرکت .htaccess یا Nginx، JSON-LD کامل Schema، خطوط robots.txt، متاتگ) کد کامل و آماده‌ی کپی بنویس، وگرنه رشته‌ی خالی. code_language یکی از htaccess, nginx, json, html, robots, php یا خالی. '
                 .'impact: high/medium/low بر اساس اثر واقعی روی رتبه و ترافیک این صفحه. ادعای نادرست یا عددی که در داده نیست ننویس. فقط از حروف فارسی «ی» و «ک» استفاده کن.',
             user: $context,
@@ -1528,7 +1528,7 @@ class SeoAuditFixService
         $steps = array_values(array_filter(array_map(fn ($s) => trim(strip_tags((string) $s)), (array) ($result['steps'] ?? []))));
 
         if (trim((string) ($result['summary'] ?? '')) === '' || $steps === []) {
-            throw new RuntimeException('هوش مصنوعی راهنمای قابل‌استفاده‌ای نساخت؛ دوباره امتحان کنید.');
+            throw new RuntimeException('The AI did not produce a usable guide; please try again.');
         }
 
         $issue->update(['advice' => $advice = [

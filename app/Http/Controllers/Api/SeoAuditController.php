@@ -78,7 +78,7 @@ class SeoAuditController extends Controller
         $pages = (int) ($validated['pages'] ?? min(config('seobot.audit.scan_sizes', [20])));
 
         if ($pages > (int) config('seobot.audit.free_max_pages', 50) && ! $subscriptions->hasActivePaidPlan($request->user())) {
-            return response()->json(['code' => 'needs_plan', 'message' => 'اسکن بیش از '.config('seobot.audit.free_max_pages', 50).' صفحه با اشتراک فعال می‌شود؛ تا '.config('seobot.audit.free_max_pages', 50).' صفحه‌ی اصلی رایگان است.'], 402);
+            return response()->json(['code' => 'needs_plan', 'message' => 'Scanning more than '.config('seobot.audit.free_max_pages', 50).' pages needs an active plan; up to '.config('seobot.audit.free_max_pages', 50).' main pages are free.'], 402);
         }
 
         try {
@@ -95,7 +95,7 @@ class SeoAuditController extends Controller
     {
         $this->authorizeSite($request, $site);
         $audit = $audits->latest($site);
-        abort_unless($audit && $audit->isRunning(), 409, 'اسکنی در حال اجرا نیست.');
+        abort_unless($audit && $audit->isRunning(), 409, 'No scan is running.');
 
         return response()->json(['data' => $this->auditPayload($audits->stop($audit))]);
     }
@@ -104,9 +104,9 @@ class SeoAuditController extends Controller
     {
         $this->authorizeSite($request, $site);
         $code = (string) $request->query('code');
-        abort_unless(isset(IssueCatalog::ISSUES[$code]), 422, 'کد ایراد نامعتبر است.');
+        abort_unless(isset(IssueCatalog::ISSUES[$code]), 422, 'Invalid issue code.');
         $audit = $audits->latest($site);
-        abort_unless($audit, 404, 'هنوز اسکنی انجام نشده است.');
+        abort_unless($audit, 404, 'No scan has been run yet.');
 
         $issues = $audit->issues()->with('page:id,url,final_url,status_code,depth,inlinks,title')->where('code', $code)->orderBy('id')->paginate(50);
 
@@ -128,7 +128,7 @@ class SeoAuditController extends Controller
             'fresh' => ['nullable', 'boolean'],
         ]);
         $audit = $audits->latest($site);
-        abort_unless($audit && $audit->status === SeoAudit::STATUS_DONE, 409, 'اول اسکن سایت باید تمام شود.');
+        abort_unless($audit && $audit->status === SeoAudit::STATUS_DONE, 409, 'The site scan has to finish first.');
 
         $query = $audit->issues()->with('page');
         if (! empty($validated['issue_ids'])) {
@@ -136,7 +136,7 @@ class SeoAuditController extends Controller
         } elseif (isset(IssueCatalog::ISSUES[$validated['code'] ?? '']) && IssueCatalog::fixType($validated['code']) !== null) {
             $query->where('code', $validated['code']);
         } else {
-            return response()->json(['message' => 'ایرادی برای رفع انتخاب نشده است.'], 422);
+            return response()->json(['message' => 'No issue was selected to fix.'], 422);
         }
 
         try {
@@ -148,7 +148,7 @@ class SeoAuditController extends Controller
         }
 
         if ($result['queued'] === 0) {
-            return response()->json(['message' => 'هیچ‌کدام از این ایرادها از اینجا قابل رفع نیستند یا رفعشان در جریان است.'] + $result, 422);
+            return response()->json(['message' => 'None of these issues can be fixed from here, or they are already being fixed.'] + $result, 422);
         }
 
         return response()->json(['data' => $result], 202);
@@ -165,7 +165,7 @@ class SeoAuditController extends Controller
         ]);
 
         if (! $subscriptions->hasAvailableCredit($request->user())) {
-            return response()->json(['code' => 'no_credit', 'message' => 'برای اعمال تغییرات روی سایت، اشتراک فعال لازم است.'], 402);
+            return response()->json(['code' => 'no_credit', 'message' => 'An active plan is needed to apply changes to the site.'], 402);
         }
 
         $audit = $audits->latest($site);
@@ -178,7 +178,7 @@ class SeoAuditController extends Controller
             // ویرایش دستی کاربر فقط برای اعمال تکی عنوان/توضیحات
             if (isset($validated['value']) && $issues->count() === 1 && in_array($fix['type'] ?? '', ['meta_title', 'meta_description'], true)) {
                 $value = trim(preg_replace('/\s+/u', ' ', strip_tags($validated['value'])));
-                abort_if($value === '', 422, 'متن خالی است.');
+                abort_if($value === '', 422, 'The text is empty.');
                 $fix['proposal']['value'] = $value;
                 // متن ویرایش‌شده‌ی کاربر جای جواب هوش مصنوعی در حافظه می‌نشیند
                 SeoAiAnswer::remember($site->id, SeoAuditFixService::metaKey($issue, $fix['type']), ['value' => $value]);
@@ -194,7 +194,7 @@ class SeoAuditController extends Controller
     public function discard(Request $request, Site $site, SeoAuditIssue $issue): JsonResponse
     {
         $this->authorizeIssue($request, $site, $issue);
-        abort_unless(in_array($issue->fix_status, [SeoAuditIssue::FIX_READY, SeoAuditIssue::FIX_FAILED, SeoAuditIssue::FIX_REVERTED], true), 409, 'این پیشنهاد قابل کنار گذاشتن نیست.');
+        abort_unless(in_array($issue->fix_status, [SeoAuditIssue::FIX_READY, SeoAuditIssue::FIX_FAILED, SeoAuditIssue::FIX_REVERTED], true), 409, 'This suggestion cannot be dismissed.');
         $issue->update(['fix_status' => null, 'fix' => null, 'fix_error' => null]);
 
         return response()->json(['data' => ['ok' => true]]);
@@ -204,7 +204,7 @@ class SeoAuditController extends Controller
     public function advice(Request $request, Site $site, SeoAuditIssue $issue, SeoAuditFixService $fixes): JsonResponse
     {
         $this->authorizeIssue($request, $site, $issue);
-        abort_if(($issue->advice['status'] ?? null) === 'generating', 409, 'راهنما در حال آماده شدن است.');
+        abort_if(($issue->advice['status'] ?? null) === 'generating', 409, 'The guide is being prepared.');
 
         try {
             $fixes->startAdvice($issue, $site);
@@ -220,7 +220,7 @@ class SeoAuditController extends Controller
     {
         $this->authorizeSite($request, $site);
         $audit = $audits->latest($site);
-        abort_unless($audit, 404, 'هنوز اسکنی انجام نشده است.');
+        abort_unless($audit, 404, 'No scan has been run yet.');
 
         try {
             // فقط ایرادهایی که کاربر تیک زده (codes)؛ بدون آن همه‌ی موارد قابل رفع
@@ -266,7 +266,7 @@ class SeoAuditController extends Controller
     {
         $this->authorizeSite($request, $site);
         $audit = SeoAudit::where('site_id', $site->id)->findOrFail((int) $request->input('audit_id'));
-        abort_unless(SeoAutoFixService::present($audit)['can_revert'] ?? false, 409, 'تغییری برای برگرداندن نیست یا ایجنت هنوز در حال کار است.');
+        abort_unless(SeoAutoFixService::present($audit)['can_revert'] ?? false, 409, 'There is nothing to revert, or the agent is still working.');
 
         $state = (array) $audit->autofix;
         $state['status'] = 'reverting';
@@ -279,7 +279,7 @@ class SeoAuditController extends Controller
     public function revert(Request $request, Site $site, SeoAuditIssue $issue): JsonResponse
     {
         $this->authorizeIssue($request, $site, $issue);
-        abort_unless($issue->fix_status === SeoAuditIssue::FIX_APPLIED, 409, 'این تغییر اعمال نشده است.');
+        abort_unless($issue->fix_status === SeoAuditIssue::FIX_APPLIED, 409, 'This change has not been applied.');
         $issue->update(['fix_status' => SeoAuditIssue::FIX_APPLYING, 'fix_error' => null]);
         SeoAuditFixJob::dispatch($issue->id, 'revert');
 
@@ -383,7 +383,7 @@ class SeoAuditController extends Controller
                 'ai' => isset(SeoAutoFixService::AI_TOKENS[(string) $meta['fix']]),
                 'fixable' => $fixable,
                 'via_product_seo' => $viaProduct,
-                // بعد از اتصال افزونه‌ی به‌روز، یوتیکس این تعداد را خودش رفع می‌کند
+                // بعد از اتصال افزونه‌ی به‌روز، Sevof این تعداد را خودش رفع می‌کند
                 'could_fix' => $couldFix,
                 'images' => $isImage ? (int) $images : null,
                 'fix_statuses' => $statuses,
@@ -416,7 +416,7 @@ class SeoAuditController extends Controller
 
     protected function authorizeSite(Request $request, Site $site): void
     {
-        abort_if($site->user_id !== $request->user()->id, 403, 'دسترسی مجاز نیست.');
+        abort_if($site->user_id !== $request->user()->id, 403, 'Access denied.');
     }
 
     protected function authorizeIssue(Request $request, Site $site, SeoAuditIssue $issue): void

@@ -82,7 +82,7 @@ class GoogleSearchConsoleService
         $scope = (string) $response->json('scope', self::READONLY_SCOPE);
         $scopeError = str_contains($scope, 'webmasters')
             ? null
-            : 'در صفحه‌ی اجازه‌های گوگل، تیک «مشاهده‌ی داده‌های Search Console» زده نشد. دوباره «اتصال سرچ کنسول» را بزنید و در صفحه‌ی گوگل همه‌ی گزینه‌ها را تیک بزنید.';
+            : 'The "View Search Console data" permission was not ticked on Google\'s consent screen. Press "Connect Search Console" again and tick every option on the Google page.';
 
         $existing = GoogleSearchConsoleConnection::where('user_id', $user->id)->first();
         $connection = GoogleSearchConsoleConnection::updateOrCreate(

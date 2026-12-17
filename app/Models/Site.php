@@ -146,7 +146,8 @@ public function usedKeywords(): \Illuminate\Database\Eloquent\Relations\HasMany
             'chi siamo', 'contatti', 'anasayfa', 'ana sayfa', 'hakkımızda', 'iletişim',
             'الرئيسية', 'الصفحة الرئيسية', 'من نحن', 'اتصل بنا',
             'loading', 'loading page', 'loading...', 'please wait', 'wird geladen', 'chargement', 'cargando',
-            'carregando', 'caricamento', 'yükleniyor', 'جار التحميل',
+            'carregando', 'caricamento', 'yükleniyor', 'جار التحميل', 'در حال بارگذاری', 'لطفا صبر کنید',
+            'خانه', 'صفحه اصلی', 'درباره ما', 'تماس با ما', 'فروشگاه', 'وبلاگ',
             'not found', 'page not found', '404', 'untitled', 'react app', 'vite app',
         ];
         $counts = [];
@@ -158,7 +159,7 @@ public function usedKeywords(): \Illuminate\Database\Eloquent\Relations\HasMany
             foreach (explode('|', $title) as $part) {
                 $part = trim($part, " \t-:");
 
-                if ($part === '' || in_array(mb_strtolower(trim($part, ' .…')), $generic, true)
+                if ($part === '' || in_array(mb_strtolower((string) preg_replace('/^[\s.…]+|[\s.…]+$/u', '', $part)), $generic, true)
                     || preg_match_all('/\p{L}/u', $part) < 3
                     || count(preg_split('/\s+/u', $part)) > 4) {
                     continue;

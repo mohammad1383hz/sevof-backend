@@ -134,7 +134,7 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
     /**
      * مقاله‌ی منتشرشده باید در فهرست مطالب سایت (site_wordpress_articles) باشد، وگرنه
      * RelatedArticleLinkService چیزی برای لینک‌دادن پیدا نمی‌کند و سایتی که همه‌ی محتوایش
-     * یوتیکسی است هیچ‌وقت لینک داخلی نمی‌گیرد. managed = true یعنی «مقاله‌ی یوتیکس»، پس
+     * Sevof است هیچ‌وقت لینک داخلی نمی‌گیرد. managed = true یعنی «مقاله‌ی Sevof»، پس
      * بخش «آپدیت پست‌های قدیمی» (که managed = false می‌خواهد) این ردیف‌ها را نمی‌بیند.
      */
     protected function registerForInternalLinks(Article $article): void
@@ -186,10 +186,10 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
             return $this->fail($article, ArticlePublishLog::ACTION_UPDATE, $e->getMessage());
         }
 
-        // یوتیکس برای مقاله‌ی draftِ سینک‌شده دکمه‌ی انتشار ندارد و خود کاربر را به پیشخوان
+        // Sevof برای مقاله‌ی draftِ سینک‌شده دکمه‌ی انتشار ندارد و خود کاربر را به پیشخوان
         // وردپرس می‌فرستد؛ پس اگر همان‌جا پست را منتشر کرده باشد، فرستادن دوباره‌ی وضعیت
         // draft پستِ منتشرشده‌اش را بی‌صدا به پیش‌نویس برمی‌گرداند (تیکت ۵۱۱). نبودِ
-        // post_status یعنی «وضعیت فعلی وردپرس دست نخورد» و انتشار عمدی از یوتیکس
+        // post_status یعنی «وضعیت فعلی وردپرس دست نخورد» و انتشار عمدی از Sevof
         // (publish) همچنان فرستاده می‌شود.
         if ($postStatus === 'draft') {
             unset($payload['post_status']);
@@ -765,7 +765,7 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
         if ($product = $this->bannerProduct($article)) {
             return [
                 'id'        => $banner->id,
-                'html'      => self::productBannerHtml($product, (string) ($banner->site_name ?: $article->site?->name)),
+                'html'      => self::productBannerHtml($product, (string) ($banner->site_name ?: $article->site?->name), ContentLanguage::forSite($article->site)),
                 'site_name' => $banner->site_name,
             ];
         }
@@ -811,12 +811,12 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
             : $m[0], $html) ?? $html;
     }
 
-    /** محصولی که بنر به آن لینک شده، اگر عکس دارد و سایت فارسی است (متن بنر محصول فارسی است). */
+    /** The product the banner links to, if it has an image (the banner text follows the site's language). */
     protected function bannerProduct(Article $article): ?SiteProduct
     {
         $target = (string) Cache::get("article-banner-target:{$article->id}", '');
 
-        if ($target === '' || ! ContentLanguage::isPersian(ContentLanguage::forSite($article->site))) {
+        if ($target === '') {
             return null;
         }
 
@@ -833,20 +833,38 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
         return is_string($url) && preg_match('#^https?://#i', $url) ? $url : null;
     }
 
-    public static function productBannerHtml(SiteProduct $product, string $siteName): string
+    /** Call-to-action text of the in-article product banner, per content language ({name}, {site}). */
+    protected const PRODUCT_BANNER_TEXT = [
+        'en' => ['line' => 'Get "{name}" from {site} today.', 'line_nosite' => 'Get "{name}" today.', 'cta' => 'View & buy'],
+        'de' => ['line' => 'Holen Sie sich „{name}“ jetzt bei {site}.', 'line_nosite' => 'Holen Sie sich „{name}“ jetzt.', 'cta' => 'Ansehen & kaufen'],
+        'fr' => ['line' => 'Procurez-vous « {name} » dès maintenant chez {site}.', 'line_nosite' => 'Procurez-vous « {name} » dès maintenant.', 'cta' => 'Voir et acheter'],
+        'es' => ['line' => 'Consigue «{name}» hoy en {site}.', 'line_nosite' => 'Consigue «{name}» hoy.', 'cta' => 'Ver y comprar'],
+        'pt' => ['line' => 'Garanta "{name}" hoje na {site}.', 'line_nosite' => 'Garanta "{name}" hoje.', 'cta' => 'Ver e comprar'],
+        'it' => ['line' => 'Acquista «{name}» oggi su {site}.', 'line_nosite' => 'Acquista «{name}» oggi.', 'cta' => 'Vedi e acquista'],
+        'tr' => ['line' => '"{name}" ürününü hemen {site} üzerinden alın.', 'line_nosite' => '"{name}" ürününü hemen alın.', 'cta' => 'İncele ve satın al'],
+        'nl' => ['line' => 'Haal "{name}" vandaag bij {site}.', 'line_nosite' => 'Haal "{name}" vandaag.', 'cta' => 'Bekijk & koop'],
+        'ar' => ['line' => 'احصل على «{name}» الآن من {site}.', 'line_nosite' => 'احصل على «{name}» الآن.', 'cta' => 'عرض وشراء'],
+        'fa' => ['line' => 'همین حالا «{name}» را از {site} تهیه کنید.', 'line_nosite' => 'همین حالا «{name}» را تهیه کنید.', 'cta' => 'مشاهده و خرید'],
+    ];
+
+    public static function productBannerHtml(SiteProduct $product, string $siteName, string $language = ContentLanguage::DEFAULT): string
     {
         $name = e(trim($product->name));
         $url = e($product->url);
         $image = e((string) self::productImage($product));
-        $line = $siteName !== '' ? 'همین حالا «'.$name.'» را از '.e($siteName).' تهیه کنید.' : 'همین حالا «'.$name.'» را تهیه کنید.';
+        $text = self::PRODUCT_BANNER_TEXT[$language] ?? self::PRODUCT_BANNER_TEXT['en'];
+        $line = $siteName !== ''
+            ? strtr($text['line'], ['{name}' => $name, '{site}' => e($siteName)])
+            : strtr($text['line_nosite'], ['{name}' => $name]);
+        $dir = ContentLanguage::isRtl($language) ? 'rtl' : 'ltr';
 
-        return '<div dir="rtl" style="margin:24px 0;border:1px solid #e5e7eb;border-radius:16px;overflow:hidden;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.06);font-family:inherit">'
+        return '<div dir="'.$dir.'" style="margin:24px 0;border:1px solid #e5e7eb;border-radius:16px;overflow:hidden;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.06);font-family:inherit">'
             .'<a href="'.$url.'" style="display:flex;align-items:center;gap:16px;padding:14px;text-decoration:none;color:inherit">'
             .'<img src="'.$image.'" alt="'.$name.'" loading="lazy" style="width:120px;height:120px;object-fit:contain;border-radius:12px;background:#f8fafc;flex-shrink:0;margin:0">'
             .'<span style="display:block;flex:1;min-width:0">'
             .'<span style="display:block;font-size:18px;font-weight:800;line-height:1.6;color:#111827">'.$name.'</span>'
             .'<span style="display:block;margin-top:6px;font-size:14px;line-height:1.8;color:#4b5563">'.$line.'</span>'
-            .'<span style="display:inline-block;margin-top:10px;padding:8px 18px;border-radius:10px;background:#16a34a;color:#fff;font-size:14px;font-weight:700">مشاهده و خرید</span>'
+            .'<span style="display:inline-block;margin-top:10px;padding:8px 18px;border-radius:10px;background:#16a34a;color:#fff;font-size:14px;font-weight:700">'.e($text['cta']).'</span>'
             .'</span></a></div>';
     }
 
@@ -1118,16 +1136,19 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
         // (405 فقط بعد از شکست تلاش دوباره با POST + Method-Override به اینجا می‌رسد؛ مثل چالش _dgjsc روی samgoldgallery.com)
         if (! is_array($decodedBody) && in_array($statusCode, [403, 405, 418, 429, 503], true)
             && is_string($rawBody) && stripos($rawBody, '<html') !== false) {
-            return "فایروال یا حالت ضدربات/ضد DDoS هاست سایت (HTTP {$statusCode}) درخواست سرور ما را ربات تشخیص داد و قبل از رسیدن به وردپرس مسدود کرد. "
-                .'لطفاً به پشتیبانی هاست تیکت بزنید و بنویسید: «لطفاً IP 195.248.240.173 را در فایروال و چالش جاوااسکریپت/ضد DDoS (مثل BitNinja، Imunify360، ModSecurity یا Cloudflare) whitelist کنید؛ این IP سرویس انتشار خودکار مقالات ما از طریق REST API وردپرس است و نباید مسدود شود.» '
-                .'بعد از تأیید پشتیبانی، دوباره تلاش کنید.';
+            $ip = trim((string) config('wordpress_agent.outbound_ip'));
+
+            return "The site's firewall or anti-bot/anti-DDoS protection (HTTP {$statusCode}) treated our server as a bot and blocked the request before it reached WordPress. "
+                .'Please open a ticket with your hosting support and ask them to allowlist '.($ip !== '' ? 'IP '.$ip : 'Sevof\'s publishing server').' '
+                .'in the firewall and JavaScript/anti-DDoS challenge (such as BitNinja, Imunify360, ModSecurity or Cloudflare), because it publishes articles through the WordPress REST API. '
+                .'Try again once they confirm.';
         }
 
-        // وردپرس مسیر افزونه را نمی‌شناسد: افزونه‌ی یوتیکس حذف/غیرفعال شده یا پیوندهای یکتا ریست نشده‌اند
+        // WordPress does not know the plugin route: Sevof Connector was removed/deactivated or permalinks were not flushed
         if (is_array($decodedBody) && ($decodedBody['code'] ?? null) === 'rest_no_route') {
-            return 'افزونه‌ی یوتیکس روی سایت پیدا نشد؛ وردپرس مسیر REST افزونه را نمی‌شناسد. '
-                .'در پیشخوان وردپرس > افزونه‌ها مطمئن شوید افزونه‌ی یوتیکس نصب و فعال است، '
-                .'سپس در تنظیمات > پیوندهای یکتا یک‌بار «ذخیره تغییرات» بزنید و دوباره تلاش کنید.';
+            return 'The Sevof Connector plugin was not found on the site; WordPress does not know its REST route. '
+                .'In WordPress go to Plugins and make sure Sevof Connector is installed and active, '
+                .'then open Settings > Permalinks, press "Save Changes" once and try again.';
         }
 
         if (is_array($decodedBody)) {

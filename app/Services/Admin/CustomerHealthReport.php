@@ -12,7 +12,7 @@ use Morilog\Jalali\Jalalian;
 /**
  * گزارش «سلامت مشتری و اثر واقعی سرویس» برای ادمین:
  * پول و بازگشت مشتری (از payments)، تمدید اشتراک‌ها، استفاده از فیچرها و اثرشان روی تمدید،
- * و نتیجه‌ی واقعی محتوای یوتیکس در گوگل (ایندکس، نمایش، کلیک، جایگاه) برای سایت‌های متصل به سرچ کنسول.
+ * و نتیجه‌ی واقعی محتوای Sevof در گوگل (ایندکس، نمایش، کلیک، جایگاه) برای سایت‌های متصل به سرچ کنسول.
  * همه‌چیز از داده‌ی موجود خوانده می‌شود؛ هیچ چیزی نوشته نمی‌شود. حساب‌های ادمین کنار گذاشته می‌شوند.
  */
 class CustomerHealthReport
@@ -247,7 +247,7 @@ class CustomerHealthReport
         ];
     }
 
-    // ───────────────────────── محتوای یوتیکس در گوگل ─────────────────────────
+    // ───────────────────────── محتوای Sevof در گوگل ─────────────────────────
 
     /**
      * آخرین بازه‌ی ۲۸ روزه‌ی هر سایت متصل به سرچ کنسول و جمع کل کلیک سایت.
@@ -338,7 +338,7 @@ class CustomerHealthReport
         $daysToIndex = $checks->filter(fn ($c) => $c->first_indexed_at && $c->published_at)
             ->map(fn ($c) => max(0, $c->published_at->diffInDays($c->first_indexed_at)))->sort()->values();
 
-        // هر سایت: سهم محتوای یوتیکس از کل کلیک سایت و روند کل سایت
+        // هر سایت: سهم محتوای Sevof از کل کلیک سایت و روند کل سایت
         $sites = DB::table('sites')->whereIn('id', $mature->pluck('site_id')->unique())->pluck('domain', 'id');
         $siteRows = $mature->groupBy('site_id')->map(function ($g, $siteId) use ($gsc, $sites, $checks) {
             $t = $gsc[$siteId]['totals'] ?? null;

@@ -20,7 +20,7 @@ class AddInboundLinksCommand extends Command
         {--ai : اجازه‌ی نوشتن جمله با AI (کریدیت کاربر)}
         {--dry : فقط تعداد را نشان بده}';
 
-    protected $description = 'لینک از پست‌های قدیمی مرتبط به مقاله‌های منتشرشده‌ی یوتیکس که لینک ورودی ندارند';
+    protected $description = 'لینک از پست‌های قدیمی مرتبط به مقاله‌های منتشرشده‌ی Sevof که لینک ورودی ندارند';
 
     public function handle(): int
     {

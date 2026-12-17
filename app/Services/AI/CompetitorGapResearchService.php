@@ -102,7 +102,7 @@ class CompetitorGapResearchService
 
         // نتایج گوگل برای هیچ کلمه‌ای نیامد (کلید سرویس جستجو تمام شده): مشکل سایت کاربر یا نبودِ رقیب نیست
         if ($serp['per_keyword'] === []) {
-            throw new RuntimeException('سرویس دریافت نتایج گوگل موقتاً در دسترس نیست؛ مشکل از سایت شما نیست. کمی بعد دوباره امتحان کنید.');
+            throw new RuntimeException('The Google results service is temporarily unavailable; this is not a problem with your site. Try again a little later.');
         }
 
         if ($serp['competitor_agg'] === []) {

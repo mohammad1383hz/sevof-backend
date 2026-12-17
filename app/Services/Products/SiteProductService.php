@@ -423,7 +423,7 @@ class SiteProductService
 
         $sample = $results[array_key_first($failed)] ?? null;
 
-        Log::warning('[SiteProductService] Store API سایت خطا داد، محصولات از طریق افزونه‌ی یوتیکس', [
+        Log::warning('[SiteProductService] site Store API failed; reading products through the Sevof Connector plugin', [
             'site_connection_id' => $this->plugin->id,
             'sample_url' => reset($failed)['url'],
             'sample_status' => $sample instanceof Response ? $sample->status() : null,
@@ -1890,7 +1890,7 @@ class SiteProductService
 
         $this->applySiteCurrency($site);
 
-        Log::info('[SiteProductService] محصولات دسته با لینک اضافه شد', [
+        Log::info('[SiteProductService] category products added from link', [
             'site_id' => $site->id,
             'category_id' => $category['id'],
             'count' => $count,

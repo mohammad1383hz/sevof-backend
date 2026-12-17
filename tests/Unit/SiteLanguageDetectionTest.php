@@ -34,8 +34,8 @@ class SiteLanguageDetectionTest extends TestCase
     {
         $detector = new SiteLanguageDetector;
 
-        // متن کم (حالت رأی‌گیری): lang="ar" وردپرس + AI عربی نباید سایت را عربی کند
-        $this->assertNull($detector->detect([['title' => 'بایر ایرانیان', 'content' => 'سقف عرشه']], '', 'ar', 'ar')['code']);
+        // Sevof: with too little text to tell, an Arabic-script site that declares Arabic is treated as Arabic
+        $this->assertSame('ar', $detector->detect([['title' => 'بایر ایرانیان', 'content' => 'سقف عرشه']], '', 'ar', 'ar')['code']);
 
         // متن فارسی پر از کلمات مشترک با عربی و واژه‌های «ال»دار
         $text = str_repeat('فقط ورق عرشه فولادی با الزامات الکترود و گل‌میخ؛ حتی کل پروژه حرفه ای اجرا می‌شود. ', 5);

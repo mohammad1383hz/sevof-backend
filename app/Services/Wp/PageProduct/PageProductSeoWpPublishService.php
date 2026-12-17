@@ -644,7 +644,7 @@ class PageProductSeoWpPublishService extends ArticlePublishService
             }
 
             if ($field === 'attributes' && $skippedAttributes !== []) {
-                $notes[] = 'No new attributes were added; these already existed: ' . implode('، ', $skippedAttributes) . '.';
+                $notes[] = 'No new attributes were added; these already existed: ' . implode(', ', $skippedAttributes) . '.';
 
                 continue;
             }
@@ -665,12 +665,12 @@ class PageProductSeoWpPublishService extends ArticlePublishService
         }
 
         if ($generic !== []) {
-            $notes[] = 'The plugin did not save these fields: ' . implode('، ', $generic) . '.';
+            $notes[] = 'The plugin did not save these fields: ' . implode(', ', $generic) . '.';
         }
 
         // موردهایی که فیلد ذخیره شده ولی بخشی از آن رد شده
         if ($skippedAttributes !== [] && ! in_array('attributes', $ignored, true) && isset($payload['attributes'])) {
-            $notes[] = 'Duplicate attributes were skipped: ' . implode('، ', $skippedAttributes) . '.';
+            $notes[] = 'Duplicate attributes were skipped: ' . implode(', ', $skippedAttributes) . '.';
         }
 
         $written = $this->responseField($result, 'image_alts_written');
@@ -691,8 +691,8 @@ class PageProductSeoWpPublishService extends ArticlePublishService
 
         if (is_string($saveWarning) && trim($saveWarning) !== '') {
             $notes[] = preg_match('/Class ["\']([^"\']+)["\'] not found/i', $saveWarning, $m)
-                ? 'محصول ذخیره شد، ولی یکی از افزونه‌های خود سایت (' . $m[1] . ') هنگام ذخیره خطا داد؛ آن افزونه را به‌روز یا موقتاً غیرفعال کنید.'
-                : 'محصول ذخیره شد، ولی افزونه‌ی دیگری روی سایت هنگام ذخیره خطا داد: ' . mb_substr(trim($saveWarning), 0, 120);
+                ? 'The product was saved, but one of the site\'s own plugins (' . $m[1] . ') threw an error while saving; update that plugin or deactivate it temporarily.'
+                : 'The product was saved, but another plugin on the site threw an error while saving: ' . mb_substr(trim($saveWarning), 0, 120);
         }
 
         return array_values(array_unique($notes));
@@ -900,7 +900,7 @@ class PageProductSeoWpPublishService extends ArticlePublishService
                 $params = $this->invalidParams($result);
 
                 if ($params !== []) {
-                    $message .= ' (' . implode('، ', array_map(static fn (string $p): string => self::FIELD_LABELS[$p] ?? $p, $params)) . ')';
+                    $message .= ' (' . implode(', ', array_map(static fn (string $p): string => self::FIELD_LABELS[$p] ?? $p, $params)) . ')';
                 }
             }
 
@@ -911,8 +911,8 @@ class PageProductSeoWpPublishService extends ArticlePublishService
 
                 if ($detail !== null) {
                     $message .= preg_match('/Class ["\']([^"\']+)["\'] not found/i', $detail, $m)
-                        ? ' علت: یکی از افزونه‌های خود سایت (' . $m[1] . ') هنگام ذخیره خطا می‌دهد؛ آن افزونه را به‌روز یا موقتاً غیرفعال کنید.'
-                        : ' علت: ' . mb_substr($detail, 0, 150);
+                        ? ' Cause: one of the site\'s own plugins (' . $m[1] . ') throws an error while saving; update that plugin or deactivate it temporarily.'
+                        : ' Cause: ' . mb_substr($detail, 0, 150);
                 }
             }
 

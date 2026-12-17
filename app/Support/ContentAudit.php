@@ -239,18 +239,18 @@ final class ContentAudit
             }
 
             if (($audit['has_faq'] ?? true) === false && $words >= self::THIN_WORDS) {
-                $issues[] = self::issue('no_faq', self::MEDIUM, 'بدون پرسش‌های متداول',
-                    'به سؤال‌های رایج جستجوکننده‌ها جواب کوتاه و مستقیم نداده؛ بخش پرسش‌ها هم به خواننده کمک می‌کند هم اسکیمای FAQ را ممکن می‌کند.');
+                $issues[] = self::issue('no_faq', self::MEDIUM, 'No FAQ section',
+                    "It doesn't give short, direct answers to searchers' common questions; an FAQ section helps readers and makes FAQ schema possible.");
             }
 
             if ((int) ($audit['h1'] ?? 0) > 0) {
-                $issues[] = self::issue('h1_in_content', self::MEDIUM, 'تیتر H1 اضافه',
-                    'متن مقاله خودش تیتر H1 دارد، در حالی که عنوان مقاله H1 صفحه است؛ دو H1 ساختار صفحه را برای گوگل مبهم می‌کند. در آپدیت به H2 تبدیل می‌شود.');
+                $issues[] = self::issue('h1_in_content', self::MEDIUM, 'Extra H1 heading',
+                    "The article text has its own H1 while the article title is already the page's H1; two H1s blur the page structure for Google. The update turns it into an H2.");
             }
 
             if ((int) ($audit['images_without_alt'] ?? 0) > 0) {
-                $issues[] = self::issue('img_alt_missing', self::MEDIUM, 'تصویر بدون alt',
-                    self::fa((int) $audit['images_without_alt']).' تصویر داخل متن متن جایگزین (alt) ندارد؛ گوگل نمی‌فهمد تصویر چیست و در جستجوی تصویر دیده نمی‌شود.');
+                $issues[] = self::issue('img_alt_missing', self::MEDIUM, 'Images without alt',
+                    (int) $audit['images_without_alt'].' images in the text have no alt text; Google cannot tell what they show and they do not appear in image search.');
             }
 
             if ($words >= 600 && (int) ($audit['headings'] ?? 0) === 0) {

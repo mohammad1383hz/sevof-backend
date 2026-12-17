@@ -27,17 +27,17 @@ class AgentKeywordController extends Controller
             'entity_name' => 'nullable|string|max:255',
             'entity_scope' => 'nullable|in:primary,core',
         ], [
-            'keywords.required' => 'حداقل یک کلمه‌ی کلیدی وارد کنید.',
-            'keywords.max' => 'در هر بار حداکثر ۵۰ کلمه‌ی کلیدی می‌توانید اضافه کنید.',
+            'keywords.required' => 'Enter at least one keyword.',
+            'keywords.max' => 'You can add at most 50 keywords at a time.',
         ]);
 
         $site = $this->site($request);
         $stats = $this->keywords->add($site, $validated['keywords'], $validated['entity_name'] ?? null, $validated['entity_scope'] ?? null);
 
         return response()->json([
-            'message' => "{$stats['added']} کلمه‌ی کلیدی اضافه شد."
-                .($stats['duplicates'] ? " {$stats['duplicates']} مورد تکراری بود." : '')
-                .($stats['invalid'] ? " {$stats['invalid']} مورد خالی یا بلندتر از ".ManualKeywordService::MAX_LENGTH.' کاراکتر بود.' : ''),
+            'message' => "{$stats['added']} keywords added."
+                .($stats['duplicates'] ? " {$stats['duplicates']} were duplicates." : '')
+                .($stats['invalid'] ? " {$stats['invalid']} were empty or longer than ".ManualKeywordService::MAX_LENGTH.' characters.' : ''),
             'data' => $stats,
         ], $stats['added'] > 0 ? 201 : 200);
     }
@@ -45,10 +45,10 @@ class AgentKeywordController extends Controller
     public function destroy(Request $request, int $keyword): JsonResponse
     {
         if (! $this->keywords->delete($this->site($request), $keyword)) {
-            return response()->json(['message' => 'این کلمه‌ی کلیدی پیدا نشد.'], 404);
+            return response()->json(['message' => 'This keyword was not found.'], 404);
         }
 
-        return response()->json(['message' => 'کلمه‌ی کلیدی حذف شد.']);
+        return response()->json(['message' => 'Keyword deleted.']);
     }
 
     protected function site(Request $request): Site

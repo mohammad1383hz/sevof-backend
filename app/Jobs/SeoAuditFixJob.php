@@ -71,7 +71,7 @@ class SeoAuditFixJob implements ShouldQueue
         $issue = SeoAuditIssue::find($this->issueId);
 
         if ($issue) {
-            $this->markFailed($issue, 'کار نیمه‌تمام ماند؛ دوباره امتحان کنید.');
+            $this->markFailed($issue, 'The job did not finish; please try again.');
         }
     }
 

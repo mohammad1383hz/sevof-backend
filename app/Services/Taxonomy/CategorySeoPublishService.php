@@ -26,12 +26,12 @@ class CategorySeoPublishService
     private const MAX_FAQ_ITEMS = 8;
 
     private const FIELD_LABELS = [
-        'intro' => 'متن کوتاه بالای صفحه',
-        'description' => 'متن کامل سئو',
-        'faq' => 'سوالات متداول',
-        'seo_title' => 'عنوان سئو',
-        'meta_description' => 'متای توضیحات',
-        'focus_keyword' => 'کلمه‌ی کلیدی',
+        'intro' => 'Short intro text',
+        'description' => 'Full SEO text',
+        'faq' => 'FAQ',
+        'seo_title' => 'SEO title',
+        'meta_description' => 'Meta description',
+        'focus_keyword' => 'Focus keyword',
     ];
 
     public function __construct(protected TaxonomyTermsService $terms) {}
@@ -42,24 +42,24 @@ class CategorySeoPublishService
     public function publish(TaxonomySeoOptimization $optimization): array
     {
         if (! in_array($optimization->status, [TaxonomySeoOptimization::STATUS_APPROVED, TaxonomySeoOptimization::STATUS_READY], true)) {
-            return $this->fail($optimization, 'نتیجه هنوز آماده‌ی انتشار نیست.');
+            return $this->fail($optimization, 'The result is not ready to publish yet.');
         }
 
         $term = $optimization->term;
         $connection = $optimization->site->connection;
 
         if (! $connection) {
-            return $this->fail($optimization, 'این سایت هنوز به وردپرس متصل نشده است.');
+            return $this->fail($optimization, 'This site is not connected to WordPress yet.');
         }
 
         if (! $term) {
-            return $this->fail($optimization, 'این دسته‌بندی دیگر روی سایت نیست.');
+            return $this->fail($optimization, 'This category is no longer on the site.');
         }
 
         $payload = $this->buildPayload($optimization, $term);
 
         if (count($payload) <= 2) {
-            return $this->fail($optimization, 'فیلد تأییدشده‌ای برای ارسال نمانده است.');
+            return $this->fail($optimization, 'There are no approved fields left to send.');
         }
 
         $optimization->update(['wp_sync_status' => 'syncing']);
@@ -67,7 +67,7 @@ class CategorySeoPublishService
         try {
             $result = $this->terms->update($connection, (int) $term->external_id, $payload);
         } catch (\Throwable $e) {
-            return $this->fail($optimization, 'خطا در ارتباط با وردپرس: '.mb_substr($e->getMessage(), 0, 300));
+            return $this->fail($optimization, 'Error communicating with WordPress: '.mb_substr($e->getMessage(), 0, 300));
         }
 
         Log::info('category_seo.publish_result', [
@@ -172,7 +172,7 @@ class CategorySeoPublishService
         }
 
         if ($skipped !== []) {
-            $notes[] = 'این موارد روی سایت ذخیره نشد: '.implode('، ', $skipped).'.';
+            $notes[] = 'These were not saved on the site: '.implode(', ', $skipped).'.';
         }
 
         if (! empty($body['seo_warning'])) {
@@ -187,7 +187,7 @@ class CategorySeoPublishService
         return (string) (
             $result['body']['message']
             ?? $result['message']
-            ?? 'ارسال به وردپرس ناموفق بود.'
+            ?? 'Sending to WordPress failed.'
         );
     }
 

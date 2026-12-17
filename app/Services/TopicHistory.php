@@ -47,7 +47,7 @@ class TopicHistory
 
     public function __construct(protected RelatedArticleLinkService $text, protected TopicMatcher $matcher) {}
 
-    /** @return Collection<int, string> عنوان آخرین مقاله‌های خود سایت (نه یوتیکس)، جدیدترین اول */
+    /** @return Collection<int, string> عنوان آخرین مقاله‌های خود سایت (نه Sevof)، جدیدترین اول */
     public function recentSitePosts(Site $site, int $limit = self::RECENT_POSTS): Collection
     {
         return WordpressArticle::where('site_id', $site->id)
@@ -61,7 +61,7 @@ class TopicHistory
             ->values();
     }
 
-    /** @return array<int, string> عنوان همه‌ی پست‌های خود صاحب سایت (نه یوتیکس)، پاک‌شده */
+    /** @return array<int, string> عنوان همه‌ی پست‌های خود صاحب سایت (نه Sevof)، پاک‌شده */
     public function sitePostTitles(Site $site): array
     {
         return WordpressArticle::where('site_id', $site->id)

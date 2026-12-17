@@ -37,7 +37,7 @@ class SyncSearchConsoleDataJob implements ShouldQueue
             ->whereIn('sync_status', ['queued', 'syncing'])
             ->update([
                 'sync_status' => 'failed',
-                'last_sync_error' => Str::limit($exception?->getMessage() ?: 'دریافت داده بیش از حد طول کشید.', 2000),
+                'last_sync_error' => Str::limit($exception?->getMessage() ?: 'Fetching data took too long.', 2000),
             ]);
     }
 }

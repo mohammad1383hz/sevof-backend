@@ -126,7 +126,7 @@ class ManualKeywordTest extends TestCase
         $this->assertSame('زمین شوی', collect($list->json('data.keywords'))->firstWhere('keyword', 'زمین شوی برقی')['entity_name']);
 
         $bad = $call('POST', 'api/agent/manual-keywords', json_encode(['keywords' => ['x'], 'entity_name' => 'ساختگی', 'entity_scope' => 'core']));
-        $bad->assertStatus(422)->assertJsonPath('message', 'دسته‌بندی انتخاب‌شده در فهرست دسته‌بندی‌های سایت نیست.');
+        $bad->assertStatus(422)->assertJsonPath('message', "The selected category is not in the site's category list.");
 
         $id = $list->json('data.keywords.0.id');
         $call('DELETE', "api/agent/manual-keywords/{$id}")->assertOk();

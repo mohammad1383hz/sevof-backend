@@ -29,8 +29,8 @@ use RuntimeException;
 use Throwable;
 
 /**
- * «آپدیت مقاله‌های گذشته»: به‌روزرسانی پست‌های قدیمی خود سایت (نه ساخته‌ی یوتیکس) روی HTML خام وردپرس.
- * همان موتور ویرایش پاراگرافی (یک فراخوانی AI)، مهارت نوشتن و حساب کریدیت مقاله‌های یوتیکس؛ تفاوت‌ها:
+ * «آپدیت مقاله‌های گذشته»: به‌روزرسانی پست‌های قدیمی خود سایت (نه ساخته‌ی Sevof) روی HTML خام وردپرس.
+ * همان موتور ویرایش پاراگرافی (یک فراخوانی AI)، مهارت نوشتن و حساب کریدیت مقاله‌های Sevof؛ تفاوت‌ها:
  * - متن از افزونه خوانده و به آن نوشته می‌شود (نه از جدول مقاله‌ها)
  * - تصویر، ویدیو، جدول، شورت‌کد، نشانه‌های ویرایشگر و آدرس لینک‌ها قبل از AI قفل می‌شوند
  * - اگر پست بعد از خواندن در وردپرس ویرایش شده باشد، روی آن نوشته نمی‌شود
@@ -50,15 +50,15 @@ class PastArticleRefreshService extends ArticleRefreshService
     /** پیام فارسی برای پستی که با صفحه‌ساز ساخته شده یا ویرایشش امن نیست. */
     public const NOT_EDITABLE_MESSAGES = [
         // افزونه‌ی زیر ۱.۱۳.۰ همه‌ی پست‌های المنتوری را این‌طور گزارش می‌کند
-        'elementor' => 'این مقاله با المنتور ساخته شده؛ افزونه‌ی یوتیکس سایت را به نسخه‌ی ۱.۱۳.۰ یا بالاتر به‌روز کنید تا متنش قابل آپدیت شود.',
-        'elementor_no_text' => 'این مقاله با المنتور ساخته شده ولی ابزارک «ویرایشگر متن» یا «تیتر» ندارد که بشود آپدیتش کرد.',
+        'elementor' => 'This article was built with Elementor; update the Sevof Connector plugin to version 1.1.0 or later so its text can be updated.',
+        'elementor_no_text' => 'This article was built with Elementor but has no "Text Editor" or "Heading" widget that can be updated.',
         'divi' => 'این مقاله با صفحه‌ساز دیوی ساخته شده و از اینجا ویرایش نمی‌شود.',
         'wpbakery' => 'این مقاله با صفحه‌ساز WPBakery ساخته شده و از اینجا ویرایش نمی‌شود.',
         'beaver' => 'این مقاله با صفحه‌ساز Beaver ساخته شده و از اینجا ویرایش نمی‌شود.',
         'oxygen' => 'این مقاله با صفحه‌ساز Oxygen ساخته شده و از اینجا ویرایش نمی‌شود.',
         'bricks' => 'این مقاله با صفحه‌ساز Bricks ساخته شده و از اینجا ویرایش نمی‌شود.',
         'thrive' => 'این مقاله با Thrive ساخته شده و از اینجا ویرایش نمی‌شود.',
-        'betheme' => 'این مقاله با صفحه‌ساز قالب BeTheme ساخته شده و بخش متنی قابل ویرایشی ندارد.',
+        'betheme' => 'This article was built with the BeTheme page builder and has no editable text section.',
         'empty' => 'این مقاله متنی برای به‌روزرسانی ندارد.',
         'too_large' => 'این مقاله برای به‌روزرسانی خودکار بیش از حد بزرگ است.',
     ];
@@ -161,7 +161,7 @@ class PastArticleRefreshService extends ArticleRefreshService
             'content' => (string) $remote['content'],
             'modified' => (string) $remote['modified'],
             'seo_plugin' => $seoPlugin,
-            // افزونه‌ی قدیمی این را برنمی‌گرداند؛ برگرداندن یعنی پاک کردن اسکیمایی که یوتیکس گذاشته
+            // افزونه‌ی قدیمی این را برنمی‌گرداند؛ برگرداندن یعنی پاک کردن اسکیمایی که Sevof گذاشته
             'faq_schema' => (string) ($remote['faq_schema'] ?? ''),
             // عنوان/توضیح گوگل فقط وقتی افزونه‌ی سئو هست که بشود نوشت و دوباره برگرداند
             'meta' => ($seoPlugin ? [
@@ -326,9 +326,9 @@ class PastArticleRefreshService extends ArticleRefreshService
     }
 
     /**
-     * بنر سایت (مثل مقاله‌های یوتیکس) بعد از بخش اول پست: یکی از بنرهای ساخته‌شده‌ی سایت، وگرنه یک بنر تازه.
+     * بنر سایت (مثل مقاله‌های Sevof) بعد از بخش اول پست: یکی از بنرهای ساخته‌شده‌ی سایت، وگرنه یک بنر تازه.
      * در متن فقط یک نشانه می‌رود و افزونه بنر را با لوگوی آپلودشده در سایت جایش می‌گذارد؛ پس فقط وردپرس
-     * با افزونه‌ی تازه، و نه برای پستی که بنر یوتیکس دارد یا با صفحه‌ساز است.
+     * با افزونه‌ی تازه، و نه برای پستی که بنر Sevof دارد یا با صفحه‌ساز است.
      *
      * @param  array<int, array{id:int, heading:string, content:string}>  $before
      */
@@ -381,7 +381,7 @@ class PastArticleRefreshService extends ArticleRefreshService
         }
     }
 
-    /** همان بسته‌ای که مقاله‌های یوتیکس با آن بنر می‌گیرند (لوگو هم فرستاده می‌شود تا در سایت آپلود شود). */
+    /** همان بسته‌ای که مقاله‌های Sevof با آن بنر می‌گیرند (لوگو هم فرستاده می‌شود تا در سایت آپلود شود). */
     protected function bannerPayload(Banner $banner): array
     {
         $logo = app(SiteLogoResolver::class)->bannerLogoWebp($banner->logo_url, (int) $banner->site_id);

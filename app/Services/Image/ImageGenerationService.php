@@ -85,7 +85,7 @@ class ImageGenerationService
                 throw $e;
             }
 
-            Log::warning('OpenAI: تصویر با عکس مرجع محصول نشد، بدون مرجع ساخته می‌شود', ['error' => $e->getMessage()]);
+            Log::warning('OpenAI: image with the product reference photo failed; generating without a reference', ['error' => $e->getMessage()]);
             [$url, $usage] = $this->generateWithOpenAi($prompt, $deadline, $aspectRatio);
         }
 

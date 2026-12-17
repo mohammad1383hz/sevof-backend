@@ -58,14 +58,17 @@ class SiteDomainLimitTest extends TestCase
         return app(SiteController::class)->store($request, $crawler, $subscriptions)->status();
     }
 
-    public function test_free_users_can_register_a_domain_at_most_twice(): void
+    public function test_free_users_can_register_a_domain_only_up_to_the_limit(): void
     {
-        $this->assertSame(202, $this->register(1));
-        $this->assertSame(202, $this->register(2));
-        $this->assertSame(409, $this->register(3));
-        $this->assertSame(202, $this->register(4, paid: true));
+        $max = (new \ReflectionClassConstant(SiteController::class, 'MAX_FREE_DOMAIN_REGISTRATIONS'))->getValue();
+
+        for ($user = 1; $user <= $max; $user++) {
+            $this->assertSame(202, $this->register($user));
+        }
+        $this->assertSame(409, $this->register($max + 1));
+        $this->assertSame(202, $this->register($max + 2, paid: true));
 
         DB::table('sites')->where('user_id', 2)->update(['deleted_at' => now()]);
-        $this->assertSame(409, $this->register(3)); // ثبت کاربر پولی هم شمرده می‌شود
+        $this->assertSame(409, $this->register($max + 1)); // the paid user's registration counts too
     }
 }

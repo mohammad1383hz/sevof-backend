@@ -78,7 +78,7 @@ class PublishPageProductSeoToWpJob implements ShouldQueue, ShouldBeUnique
             $optimization->update([
                 'status' => PageProductSeoOptimization::STATUS_APPROVED,
                 'wp_sync_status' => 'syncing',
-                'publish_error' => 'هاست سایت موقتاً درخواست‌ها را محدود کرد؛ چند دقیقه‌ی دیگر خودکار دوباره ارسال می‌شود.',
+                'publish_error' => 'The site\'s host is temporarily rate-limiting requests; it will be resent automatically in a few minutes.',
             ]);
             $this->release(180);
 
