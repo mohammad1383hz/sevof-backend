@@ -234,7 +234,7 @@ class EntityKeywordSuggestionService
      */
     protected function normalizeWithAI(array $rawSuggestionsByEntity, Site $site): array
     {
-        $model = 'gpt-5-nano';
+        $model = 'gpt-5.4-nano';
 
         $userContent = $this->buildUserContent($rawSuggestionsByEntity, $site);
         $systemPrompt = ContentLanguage::localize($this->systemPrompt($site), ContentLanguage::forSite($site));
