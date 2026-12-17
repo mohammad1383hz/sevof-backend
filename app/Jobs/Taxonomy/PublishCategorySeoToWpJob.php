@@ -45,7 +45,7 @@ class PublishCategorySeoToWpJob implements ShouldQueue, ShouldBeUnique
 
     public function handle(CategorySeoPublishService $service): void
     {
-        $optimization = TaxonomySeoOptimization::with(['term', 'site.connection'])->find($this->optimizationId);
+        $optimization = TaxonomySeoOptimization::with(['term', 'site.connection', 'site.shopifyConnection'])->find($this->optimizationId);
 
         if (! $optimization) {
             return;
@@ -53,7 +53,7 @@ class PublishCategorySeoToWpJob implements ShouldQueue, ShouldBeUnique
 
         $service->publish($optimization);
 
-        sleep(2); // فاصله‌ی کوتاه تا درخواست بعدیِ همین سایت (قفل هنوز دست این job است)
+        sleep(2); // short gap before the next request to the same site (this job still holds the lock)
     }
 
     public function failed(\Throwable $e): void

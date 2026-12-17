@@ -737,7 +737,7 @@ class PageProductSeoWpPublishService extends ArticlePublishService
             if (isset($payload['faq'])) {
                 // نسخه‌ی اصلاح‌شده‌ی سوالات متداول فروشنده جایگزین همان بخش می‌شود، نه تکرارش
                 $base = ProductContentSanitizer::stripSellerFaq($base);
-                $faqHtml = ProductContentSanitizer::faqHtml($this->pluginFaq($payload['faq']));
+                $faqHtml = ProductContentSanitizer::faqHtml($this->pluginFaq($payload['faq']), ContentLanguage::forSite($product->site));
             } else {
                 // FAQ فعلی با جایگزینی توضیحات از بین نمی‌رود (پلاگین هم همین کار را می‌کند)
                 $faqHtml = $this->existingFaqBlock($current);

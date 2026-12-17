@@ -6,18 +6,21 @@ use App\Exceptions\SiteUnreachableException;
 use App\Models\Site;
 use App\Models\SiteConnection;
 use App\Models\SiteTaxonomyTerm;
+use App\Models\ShopifyConnection;
+use App\Services\Shopify\ShopifyCollectionTerms;
 use App\Services\Wp\ArticlePublishService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
- * خواندن و نوشتن دسته‌بندی/برند/برچسب سایت از طریق افزونه‌ی Sevof.
+ * Reads and writes a site's categories / brands / tags.
  *
- * سمت پلاگین (۱.۱۶.۰ به بالا):
- *   GET  sevof-connector/v1/taxonomies                 → فهرست taxonomyهای موجود سایت
- *   GET  sevof-connector/v1/taxonomies/terms           → ترم‌های یک taxonomy (صفحه‌بندی‌شده، با سئوی فعلی)
- *   PUT  sevof-connector/v1/taxonomies/terms/{term_id} → نوشتن توضیحات و سئوی ترم
+ * Shopify stores (resolved first, like the publisher resolvers) use their collections through
+ * ShopifyCollectionTerms. WordPress sites go through the Sevof Connector plugin (1.1.0+):
+ *   GET  sevof-connector/v1/taxonomies                 → taxonomies present on the site
+ *   GET  sevof-connector/v1/taxonomies/terms           → terms of one taxonomy (paginated, with current SEO)
+ *   PUT  sevof-connector/v1/taxonomies/terms/{term_id} → write a term's text and SEO
  */
 class TaxonomyTermsService
 {
@@ -29,18 +32,33 @@ class TaxonomyTermsService
 
     protected const PER_PAGE = 100;
 
-    /** سقف صفحه برای هر taxonomy (۱۰۰ × ۲۰ = ۲۰۰۰ ترم). */
+    /** Page ceiling per taxonomy (100 × 20 = 2,000 terms). */
     protected const MAX_PAGES = 20;
 
-    public function __construct(protected ArticlePublishService $publisher) {}
+    public function __construct(
+        protected ArticlePublishService $publisher,
+        protected ShopifyCollectionTerms $collections,
+    ) {}
 
-    /** null یعنی این سایت فعلاً نمی‌تواند از این بخش استفاده کند (پیام فارسی برای کاربر). */
+    /** The connected Shopify store of this site, if any (Shopify wins, as in the publisher resolvers). */
+    public function shopify(Site $site): ?ShopifyConnection
+    {
+        $connection = $site->shopifyConnection;
+
+        return $connection?->isConnected() ? $connection : null;
+    }
+
+    /** null means the site can use category SEO; otherwise the reason shown to the user. */
     public function unavailableReason(Site $site): ?string
     {
+        if ($this->shopify($site)) {
+            return null;
+        }
+
         $connection = $site->connection;
 
         if (! $connection || ! $connection->isConnected()) {
-            return 'This site is not connected to WordPress yet. First install the Sevof Connector plugin and connect the site from the Automation section.';
+            return 'This site is not connected yet. Connect the Sevof app for Shopify, or install the Sevof Connector plugin on WordPress, from the Automation section.';
         }
 
         if (version_compare((string) $connection->plugin_version, self::MIN_PLUGIN_VERSION, '<')) {
@@ -51,13 +69,17 @@ class TaxonomyTermsService
     }
 
     /**
-     * taxonomyهای سایت: [['taxonomy' => 'product_cat', 'label' => '...', 'count' => 12], ...]
-     * فقط آن‌هایی که در SiteTaxonomyTerm::LABELS شناخته شده‌اند.
+     * The site's taxonomies: [['taxonomy' => 'product_cat', 'label' => '...', 'count' => 12], ...],
+     * only those known in SiteTaxonomyTerm::LABELS.
      *
      * @return list<array{taxonomy:string,label:string,count:int}>
      */
     public function taxonomies(Site $site): array
     {
+        if ($shopify = $this->shopify($site)) {
+            return $this->collections->taxonomies($shopify);
+        }
+
         $body = $this->request($site->connection, 'GET', self::PATH, self::SIGNING_PATH);
         $out = [];
 
@@ -79,21 +101,27 @@ class TaxonomyTermsService
     }
 
     /**
-     * همگام‌سازی همه‌ی ترم‌های سایت (برای هر taxonomy شناخته‌شده) و حذف ترم‌هایی که دیگر روی سایت نیستند.
+     * Syncs every term of the site (each known taxonomy) and removes terms that are gone from the site.
      *
      * @return array{taxonomies:int, terms:int}
      */
     public function sync(Site $site): array
     {
-        $taxonomies = $this->taxonomies($site);
         $syncedAt = now();
         $terms = 0;
 
-        foreach ($taxonomies as $taxonomy) {
-            $terms += $this->syncTaxonomy($site, $taxonomy['taxonomy'], $syncedAt);
+        if ($shopify = $this->shopify($site)) {
+            $taxonomies = [['taxonomy' => ShopifyCollectionTerms::TAXONOMY]];
+            $terms = $this->collections->sync($site, $shopify, $syncedAt);
+        } else {
+            $taxonomies = $this->taxonomies($site);
+
+            foreach ($taxonomies as $taxonomy) {
+                $terms += $this->syncTaxonomy($site, $taxonomy['taxonomy'], $syncedAt);
+            }
         }
 
-        // ترمی که در این اجرا دیده نشد، روی سایت پاک یا خصوصی شده است
+        // A term not seen in this run was deleted or made private on the site (or the site changed platform)
         if ($terms > 0) {
             SiteTaxonomyTerm::where('site_id', $site->id)
                 ->where(fn ($q) => $q->whereNull('synced_at')->orWhere('synced_at', '<', $syncedAt))
@@ -159,7 +187,7 @@ class TaxonomyTermsService
         return $count;
     }
 
-    /** نوشتن متن و سئوی یک ترم روی سایت؛ خروجی خام call() تا کد وضعیت هم دیده شود. */
+    /** Writes a term's text and SEO through the plugin; returns the raw call() result so the status code is visible. */
     public function update(SiteConnection $connection, int $termId, array $payload): array
     {
         return $this->publisher->signedRequest(
@@ -171,7 +199,7 @@ class TaxonomyTermsService
         );
     }
 
-    /** درخواست امضاشده به افزونه (کوئری‌استرینگ در مسیر امضا نمی‌آید، پس $signingPath جداست). */
+    /** Signed request to the plugin (the query string is not part of the signed path, hence $signingPath). */
     protected function request(?SiteConnection $connection, string $method, string $path, string $signingPath, array $payload = []): array
     {
         if (! $connection) {

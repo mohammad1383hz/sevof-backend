@@ -5,19 +5,22 @@ namespace App\Services\Taxonomy;
 use App\Models\SiteTaxonomyTerm;
 use App\Models\Taxonomy\TaxonomySeoOptimization;
 use App\Services\Products\PageProduct\ProductContentSanitizer;
+use App\Services\Shopify\ShopifyCollectionTerms;
+use App\Support\ContentLanguage;
 use App\Services\Wp\Taxonomy\TaxonomyTermsService;
 use Illuminate\Support\Facades\Log;
 
 /**
- * ارسال نتیجه‌ی تأییدشده‌ی سئوی دسته‌بندی/برند به وردپرس و نگه‌داشتن وضعیت ردیف.
+ * Sends the approved category / brand SEO result to the site and keeps the row's status.
  *
- * سمت پلاگین (۱.۱۶.۰ به بالا): PUT sevof-connector/v1/taxonomies/terms/{term_id}
- * کلیدهای payload: taxonomy, intro, description, faq, meta_title, meta_description, focus_keyword
- * پاسخ پلاگین: updated_fields, replaced_existing, seo_plugin, seo_warning
+ * WordPress (plugin 1.1.0+): PUT sevof-connector/v1/taxonomies/terms/{term_id}
+ *   payload keys: taxonomy, intro, description, faq, meta_title, meta_description, focus_keyword
+ *   plugin response: updated_fields, replaced_existing, seo_plugin, seo_warning
+ * Shopify: collectionUpdate through ShopifyCollectionTerms, which answers in the same shape.
  */
 class CategorySeoPublishService
 {
-    /** سقف‌ها باید با پلاگین یکی باشند، وگرنه کل PUT با 400 رد می‌شود. */
+    /** Limits must match the plugin, otherwise the whole PUT is rejected with 400. */
     private const MAX_INTRO = 600;
     private const MAX_META_TITLE = 300;
     private const MAX_META_DESCRIPTION = 500;
@@ -34,7 +37,10 @@ class CategorySeoPublishService
         'focus_keyword' => 'Focus keyword',
     ];
 
-    public function __construct(protected TaxonomyTermsService $terms) {}
+    public function __construct(
+        protected TaxonomyTermsService $terms,
+        protected ShopifyCollectionTerms $collections,
+    ) {}
 
     /**
      * @return array{ok:bool, status_code?:int, body?:array|null, message?:string}
@@ -46,14 +52,18 @@ class CategorySeoPublishService
         }
 
         $term = $optimization->term;
-        $connection = $optimization->site->connection;
-
-        if (! $connection) {
-            return $this->fail($optimization, 'This site is not connected to WordPress yet.');
-        }
+        $site = $optimization->site;
+        $shopify = $this->terms->shopify($site);
+        $connection = $site->connection;
 
         if (! $term) {
             return $this->fail($optimization, 'This category is no longer on the site.');
+        }
+
+        if ($term->taxonomy === ShopifyCollectionTerms::TAXONOMY ? ! $shopify : ! $connection) {
+            return $this->fail($optimization, $term->taxonomy === ShopifyCollectionTerms::TAXONOMY
+                ? 'This store is not connected to Shopify anymore.'
+                : 'This site is not connected to WordPress yet.');
         }
 
         $payload = $this->buildPayload($optimization, $term);
@@ -65,9 +75,13 @@ class CategorySeoPublishService
         $optimization->update(['wp_sync_status' => 'syncing']);
 
         try {
-            $result = $this->terms->update($connection, (int) $term->external_id, $payload);
+            $result = $term->taxonomy === ShopifyCollectionTerms::TAXONOMY
+                ? $this->collections->publish($shopify, $term, $payload, ContentLanguage::forSite($site))
+                : $this->terms->update($connection, (int) $term->external_id, $payload);
         } catch (\Throwable $e) {
-            return $this->fail($optimization, 'Error communicating with WordPress: '.mb_substr($e->getMessage(), 0, 300));
+            $platform = $term->taxonomy === ShopifyCollectionTerms::TAXONOMY ? 'Shopify' : 'WordPress';
+
+            return $this->fail($optimization, "Error communicating with {$platform}: ".mb_substr($e->getMessage(), 0, 300));
         }
 
         Log::info('category_seo.publish_result', [
@@ -97,7 +111,7 @@ class CategorySeoPublishService
             'last_synced_at' => now(),
         ]);
 
-        // فهرست محلی هم به‌روز می‌شود تا صفحه بدون همگام‌سازی دوباره، وضعیت درست را نشان دهد
+        // Update the local copy too, so the page shows the right state without another sync
         $term->update(array_filter([
             'description' => (string) ($result['body']['description'] ?? '') ?: null,
             'meta_title' => $payload['meta_title'] ?? null,
@@ -109,7 +123,7 @@ class CategorySeoPublishService
     }
 
     /**
-     * فقط فیلدهای تأییدشده، با همان سقف‌های پلاگین.
+     * Only the approved fields, with the plugin's limits.
      *
      * @return array<string, mixed>
      */
@@ -148,7 +162,7 @@ class CategorySeoPublishService
     }
 
     /**
-     * هشدارهایی که باید به کاربر نشان داده شود (فیلد ذخیره‌نشده، افزونه‌ی سئوی پشتیبانی‌نشده).
+     * Warnings to show the user (a field that was not saved, an unsupported SEO plugin).
      *
      * @return list<string>
      */
@@ -166,6 +180,11 @@ class CategorySeoPublishService
         $skipped = [];
 
         foreach ($sent as $key) {
+            // Shopify explains the missing focus keyword in seo_warning
+            if ($key === 'focus_keyword' && ($body['seo_plugin'] ?? null) === 'shopify') {
+                continue;
+            }
+
             if ($updated !== [] && ! in_array($key, $updated, true)) {
                 $skipped[] = self::FIELD_LABELS[$map[$key] ?? $key] ?? $key;
             }
@@ -187,7 +206,7 @@ class CategorySeoPublishService
         return (string) (
             $result['body']['message']
             ?? $result['message']
-            ?? 'Sending to WordPress failed.'
+            ?? 'Sending to the site failed.'
         );
     }
 

@@ -21,7 +21,7 @@ final class ContentAudit
     public const MEDIUM = 'medium';
 
     /** تیتری که بخش پرسش‌های متداول را نشان می‌دهد. */
-    public const FAQ_HEADING = '(?:سوال|سؤال|پرسش|FAQ)';
+    public const FAQ_HEADING = '(?:سوال|سؤال|پرسش|FAQ|Frequently asked|Common questions|Questions fréquentes|Foire aux questions|Häufig gestellte Fragen|Preguntas frecuentes|Perguntas frequentes|Domande frequenti|Sıkça sorulan|Sık sorulan|الأسئلة الشائعة|الأسئلة المتكررة|Veelgestelde vragen)';
 
     public const CONCLUSION_HEADING = '(?:جمع[\s‌]?بندی|نتیجه[\s‌]?گیری|سخن پایانی|کلام آخر|حرف آخر|conclusion)';
 

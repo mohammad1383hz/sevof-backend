@@ -2,6 +2,8 @@
 
 namespace App\Services\Products\PageProduct;
 
+use App\Support\ContentLanguage;
+
 /**
  * پاک‌سازی و نرمال‌سازی مشترک محتوای محصول.
  * هم خروجی AI (generator)، هم ویرایش کاربر (controller) و هم payload نهایی (publish) از همین‌جا می‌گذرند
@@ -221,8 +223,9 @@ class ProductContentSanitizer
 
             $seen[$key] = true;
 
+            // Arabic-script questions take "؟", every other script "?"
             if (! preg_match('/[?؟]$/u', $q)) {
-                $q .= '؟';
+                $q .= preg_match('/\p{Arabic}/u', $q) ? '؟' : '?';
             }
 
             $out[] = ['question' => $q, 'answer' => $a];
@@ -236,7 +239,7 @@ class ProductContentSanitizer
     }
 
     /** HTML بلوک FAQ (بدون نشانگر؛ نشانگر را پلاگین/withFaq اضافه می‌کند). */
-    public static function faqHtml(array $faq): string
+    public static function faqHtml(array $faq, string $language = ContentLanguage::DEFAULT): string
     {
         $items = '';
 
@@ -244,7 +247,7 @@ class ProductContentSanitizer
             $items .= '<h3>'.self::esc($row['question']).'</h3><p>'.self::esc($row['answer']).'</p>';
         }
 
-        return $items === '' ? '' : '<h2>'.self::FAQ_HEADING.'</h2>'.$items;
+        return $items === '' ? '' : '<h2>'.self::esc(ContentLanguage::faqHeading($language)).'</h2>'.$items;
     }
 
     /* ------------------------------------------------------------------ */

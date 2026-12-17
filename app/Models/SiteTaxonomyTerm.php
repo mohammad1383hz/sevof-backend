@@ -9,12 +9,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Models\Taxonomy\TaxonomySeoOptimization;
 
 /**
- * A site category / brand / tag, synced from the Sevof Connector plugin.
+ * A site category / brand / tag, synced from the Sevof Connector plugin (WordPress)
+ * or from the store's collections (Shopify, taxonomy "shopify_collection").
  */
 class SiteTaxonomyTerm extends Model
 {
-    /** Supported taxonomies; key = WordPress taxonomy name. */
+    /** Supported taxonomies; key = WordPress taxonomy name (or shopify_collection). */
     public const LABELS = [
+        'shopify_collection' => 'Collections',
         'product_cat' => 'Product categories',
         'product_brand' => 'Brand',
         'pwb-brand' => 'Brand',
@@ -48,7 +50,7 @@ class SiteTaxonomyTerm extends Model
         return self::LABELS[$this->taxonomy] ?? $this->taxonomy;
     }
 
-    /** کلید یکسان با سرچ کنسول برای همین آدرس (برای آمار و کوئری‌های صفحه). */
+    /** Same key Search Console uses for this URL (for page stats and queries). */
     public function pageHash(): ?string
     {
         return PageUrl::hash($this->url);

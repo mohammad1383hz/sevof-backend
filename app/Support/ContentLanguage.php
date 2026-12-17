@@ -104,6 +104,20 @@ final class ContentLanguage
         return self::COUNTRIES[$code] ?? 'us';
     }
 
+    /** FAQ section heading in the site's content language (English for unknown codes). */
+    public static function faqHeading(string $code): string
+    {
+        return self::FAQ_HEADINGS[$code] ?? self::FAQ_HEADINGS[self::DEFAULT];
+    }
+
+    protected const FAQ_HEADINGS = [
+        'en' => 'Frequently asked questions', 'ar' => 'الأسئلة الشائعة', 'de' => 'Häufig gestellte Fragen',
+        'fr' => 'Questions fréquentes', 'es' => 'Preguntas frecuentes', 'it' => 'Domande frequenti',
+        'pt' => 'Perguntas frequentes', 'tr' => 'Sıkça sorulan sorular', 'nl' => 'Veelgestelde vragen',
+        'pl' => 'Najczęściej zadawane pytania', 'sv' => 'Vanliga frågor', 'ru' => 'Часто задаваемые вопросы',
+        'fa' => 'سوالات متداول',
+    ];
+
     /**
      * پرامپت را برای زبان سایت آماده می‌کند. برای فارسی همان پرامپت قبلی برمی‌گردد.
      */

@@ -45,7 +45,7 @@ class SyncSiteTaxonomyTermsJob implements ShouldQueue, ShouldBeUnique
 
     public function handle(TaxonomyTermsService $service): void
     {
-        $site = Site::with('connection')->find($this->siteId);
+        $site = Site::with(['connection', 'shopifyConnection'])->find($this->siteId);
 
         if (! $site) {
             return;

@@ -8,6 +8,7 @@ use App\Models\SiteTaxonomyTerm;
 use App\Models\Taxonomy\TaxonomySeoOptimization;
 use App\Models\User;
 use App\Services\SearchConsoleInsightsService;
+use App\Services\Shopify\ShopifyCollectionTerms;
 use App\Services\SubscriptionService;
 use App\Support\ContentLanguage;
 use Illuminate\Support\Facades\Log;
@@ -184,12 +185,19 @@ class CategorySeoPipelineService
      */
     protected function products(SiteTaxonomyTerm $term): array
     {
-        if ($term->taxonomy !== 'product_cat') {
+        $externalId = match ($term->taxonomy) {
+            'product_cat' => (string) $term->external_id,
+            // site_product_categories keep the collection GID (ShopifyProductSync)
+            ShopifyCollectionTerms::TAXONOMY => 'gid://shopify/Collection/'.$term->external_id,
+            default => null,
+        };
+
+        if ($externalId === null) {
             return [];
         }
 
         $categoryId = SiteProductCategory::where('site_id', $term->site_id)
-            ->where('external_id', (string) $term->external_id)
+            ->where('external_id', $externalId)
             ->value('id');
 
         if (! $categoryId) {

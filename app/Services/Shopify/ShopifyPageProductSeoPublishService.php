@@ -2,6 +2,7 @@
 
 namespace App\Services\Shopify;
 
+use App\Support\ContentLanguage;
 use App\Models\PageProduct\PageProductSeoOptimization;
 use App\Services\Products\PageProduct\PageProductGapDetectionService;
 use App\Services\Products\PageProduct\ProductContentSanitizer;
@@ -153,11 +154,7 @@ class ShopifyPageProductSeoPublishService
     /** @param list<array{question: string, answer: string}> $faq */
     protected function buildFaqBlock(array $faq, string $language): string
     {
-        $titles = ['en' => 'Frequently asked questions', 'ar' => 'الأسئلة الشائعة', 'de' => 'Häufig gestellte Fragen',
-            'fr' => 'Questions fréquentes', 'es' => 'Preguntas frecuentes', 'it' => 'Domande frequenti',
-            'pt' => 'Perguntas frequentes', 'tr' => 'Sıkça sorulan sorular', 'nl' => 'Veelgestelde vragen', 'fa' => 'سوالات متداول'];
-
-        $html = ProductContentSanitizer::FAQ_START.'<h2>'.e($titles[$language] ?? $titles['en']).'</h2>';
+        $html = ProductContentSanitizer::FAQ_START.'<h2>'.e(ContentLanguage::faqHeading($language)).'</h2>';
 
         foreach ($faq as $item) {
             $html .= '<h3>'.e((string) ($item['question'] ?? '')).'</h3><p>'.e((string) ($item['answer'] ?? '')).'</p>';

@@ -162,6 +162,7 @@ class CategorySeoController extends Controller
             'limits' => $this->limits($request, $subscriptions),
             'sync' => $this->syncStatus($site),
             'unavailable_reason' => $service->unavailableReason($site),
+            'platform' => $service->shopify($site) ? 'shopify' : 'wordpress',
             'has_search_console' => $insights->property($site) !== null,
         ]);
     }
