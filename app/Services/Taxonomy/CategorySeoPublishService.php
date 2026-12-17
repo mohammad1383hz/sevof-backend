@@ -144,6 +144,8 @@ class CategorySeoPublishService
 
         if (in_array('faq', $approved, true) && ! empty($result['faq'])) {
             $payload['faq'] = array_slice(ProductContentSanitizer::faq((array) $result['faq'], self::MAX_FAQ_ITEMS), 0, self::MAX_FAQ_ITEMS);
+            // WordPress plugin 1.1.0+ titles the FAQ block with this (in the site's content language)
+            $payload['faq_heading'] = ContentLanguage::faqHeading(ContentLanguage::forSite($optimization->site));
         }
 
         if (in_array('seo_title', $approved, true) && ! empty($result['seo_title'])) {
