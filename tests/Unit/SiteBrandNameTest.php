@@ -26,5 +26,6 @@ class SiteBrandNameTest extends TestCase
     {
         $this->assertSame('yb459350.mixin.website', $this->brand(['yb459350'], 'yb459350.mixin.website'));
         $this->assertSame('shop.test', $this->brand([]));
+        $this->assertSame('shop.test', $this->brand(['Loading...', 'Loading...', 'در حال بارگذاری…']));
     }
 }

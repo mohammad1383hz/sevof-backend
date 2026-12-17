@@ -7,6 +7,7 @@ use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\AdminImpersonateController;
 use App\Http\Controllers\Admin\AdminPageVisitController;
 use App\Http\Controllers\Admin\AdminSalesController;
+use App\Http\Controllers\Admin\AdminSupportController;
 use App\Http\Controllers\Admin\AdminTicketController;
 use App\Http\Controllers\Admin\AdminUserController;
 use App\Http\Controllers\Admin\AdminUserUsageController;
@@ -51,6 +52,9 @@ Route::post('/subscription-exit-surveys/users/{user}/discount', [App\Http\Contro
         Route::get('/users', [AdminUserController::class, 'index'])->name('users.index');
         Route::get('/users/{user}', [AdminUserController::class, 'show'])->name('users.show');
         Route::get('/sales', [AdminSalesController::class, 'index'])->name('sales.index');
+        Route::get('/customer-health', [\App\Http\Controllers\Admin\AdminCustomerHealthController::class, 'index'])->name('customer-health.index');
+        Route::get('/site-growth', [\App\Http\Controllers\Admin\AdminSiteGrowthController::class, 'index'])->name('site-growth.index');
+        Route::get('/site-growth/export', [\App\Http\Controllers\Admin\AdminSiteGrowthController::class, 'export'])->name('site-growth.export');
         Route::get('/activities', [AdminActivityController::class, 'index'])->name('activities.index');
         Route::get('/behavior', [AdminBehaviorController::class, 'index'])->name('behavior.index');
         Route::get('/page-visits', [AdminPageVisitController::class, 'index'])->name('page-visits.index');
@@ -62,6 +66,10 @@ Route::prefix('usage')->name('usage.')->group(function () {
 });
 Route::post('tickets/{ticket:id}/reply', [AdminTicketController::class, 'reply'])->name('tickets.reply');
 Route::post('tickets/{ticket:id}/close', [AdminTicketController::class, 'close'])->name('tickets.close');
+        Route::get('ticket-report', [AdminSupportController::class, 'report'])->name('ticket-report');
+        Route::get('supporters', [AdminSupportController::class, 'index'])->name('supporters.index');
+        Route::post('supporters', [AdminSupportController::class, 'store'])->name('supporters.store');
+        Route::patch('supporters/{admin}', [AdminSupportController::class, 'update'])->name('supporters.update');
         Route::get('referral-requests', [\App\Http\Controllers\Admin\AdminReferralRequestController::class, 'index'])->name('referral-requests.index');
         Route::get('indexing', [\App\Http\Controllers\Admin\AdminArticleIndexingController::class, 'index'])->name('indexing.index');
         Route::post('indexing/sites/{site:id}/check', [\App\Http\Controllers\Admin\AdminArticleIndexingController::class, 'check'])->name('indexing.check');
@@ -69,7 +77,26 @@ Route::post('tickets/{ticket:id}/close', [AdminTicketController::class, 'close']
         Route::post('sites/{site:id}/product-currency', [\App\Http\Controllers\Admin\AdminSiteCurrencyController::class, 'update'])->name('sites.product-currency');
         Route::get('content-audit', [\App\Http\Controllers\Admin\AdminContentAuditController::class, 'index'])->name('content-audit.index');
         Route::post('content-audit/sites/{site:id}/audit', [\App\Http\Controllers\Admin\AdminContentAuditController::class, 'audit'])->name('content-audit.audit');
-        Route::patch('referral-requests/{referralRequest}', [\App\Http\Controllers\Admin\AdminReferralRequestController::class, 'update'])->name('referral-requests.update');
+        Route::get('card-payments', [\App\Http\Controllers\Admin\AdminCardPaymentController::class, 'index'])->name('card-payments.index');
+        Route::get('card-payments/{cardPayment}/receipt', [\App\Http\Controllers\Admin\AdminCardPaymentController::class, 'receipt'])->name('card-payments.receipt');
+        Route::post('card-payments/{cardPayment}/approve', [\App\Http\Controllers\Admin\AdminCardPaymentController::class, 'approve'])->name('card-payments.approve');
+        Route::post('card-payments/{cardPayment}/reject', [\App\Http\Controllers\Admin\AdminCardPaymentController::class, 'reject'])->name('card-payments.reject');
+        Route::patch('referral-requests/{referralRequest}',[\App\Http\Controllers\Admin\AdminReferralRequestController::class, 'update'])->name('referral-requests.update');
+    });
+});
+
+// پنل کارشناس پشتیبانی: فقط تیکت‌ها (api.youtix.site/ticket)
+Route::prefix('ticket')->name('support.')->group(function () {
+    Route::get('/login', [AdminAuthController::class, 'showLogin'])->name('login');
+    Route::post('/login', [AdminAuthController::class, 'login'])->middleware('throttle:10,1')->name('login.submit');
+
+    Route::middleware('admin.web:support')->group(function () {
+        Route::post('/logout', [AdminAuthController::class, 'logout'])->name('logout');
+        Route::get('/', [AdminTicketController::class, 'index'])->name('tickets.index');
+        Route::get('/{ticket:id}', [AdminTicketController::class, 'show'])->whereNumber('ticket')->name('tickets.show');
+        Route::post('/{ticket:id}/reply', [AdminTicketController::class, 'reply'])->whereNumber('ticket')->name('tickets.reply');
+        Route::post('/{ticket:id}/close', [AdminTicketController::class, 'close'])->whereNumber('ticket')->name('tickets.close');
+        Route::post('/{ticket:id}/refer', [AdminTicketController::class, 'refer'])->whereNumber('ticket')->name('tickets.refer');
     });
 });
 

@@ -45,9 +45,43 @@ final class SearchApiIoAutocompleteClient
     }
 
     /**
+     * نتایج ارگانیک گوگل (engine=google) با همان کلیدها، به همان شکل خروجی JustSerpApiClient::search().
+     *
+     * @return array<int, array{position:int, title:string, link:string, domain:string, displayed_link:string, snippet:string, source:string}>  link خالی = گوگل آدرس واقعی را نداده
+     */
+    public function search(string $query, array $options = []): array
+    {
+        $json = $this->call('google', $query, $options);
+
+        return collect($json['organic_results'] ?? [])
+            ->filter(fn ($item) => is_array($item) && (! empty($item['link']) || ! empty($item['domain'])))
+            ->map(fn (array $item) => [
+                'position' => (int) ($item['position'] ?? 0),
+                'title' => (string) ($item['title'] ?? ''),
+                // گوگل برای بیشتر نتیجه‌ها لینک google.com/goto رمزشده می‌دهد که آدرس واقعی از آن درنمی‌آید؛ آن را نگه نمی‌داریم
+                'link' => str_contains((string) ($item['link'] ?? ''), 'google.com/goto') ? '' : (string) ($item['link'] ?? ''),
+                'domain' => (string) ($item['domain'] ?? ''),
+                'displayed_link' => (string) ($item['displayed_link'] ?? ''),
+                'snippet' => (string) ($item['snippet'] ?? ''),
+                'source' => (string) ($item['source'] ?? $item['domain'] ?? ''),
+            ])
+            ->filter(fn (array $item) => $item['position'] > 0)
+            ->values()
+            ->all();
+    }
+
+    /**
      * @return array<int, array<string, mixed>>
      */
     public function autocomplete(string $query, array $options = []): array
+    {
+        $suggestions = $this->call('google_autocomplete', $query, $options)['suggestions'] ?? [];
+
+        return is_array($suggestions) ? $suggestions : [];
+    }
+
+    /** چرخش بین کلیدهای فعال؛ کلید تمام‌شده غیرفعال می‌شود. @return array پاسخ JSON */
+    private function call(string $engine, string $query, array $options): array
     {
         $keys = DB::table('serp_fallback_keys')
             ->where('provider', self::PROVIDER)
@@ -71,7 +105,7 @@ final class SearchApiIoAutocompleteClient
 
             try {
                 $response = Http::connectTimeout(10)->timeout($this->timeout)->get($baseUrl.'/search', array_filter([
-                    'engine' => 'google_autocomplete',
+                    'engine' => $engine,
                     'q' => $query,
                     'api_key' => $apiKey,
                     // gl/hl معادل country/language در JustSerpApiClient::autocomplete هستند
@@ -88,7 +122,7 @@ final class SearchApiIoAutocompleteClient
             }
 
             // --- DEBUG: لاگ کامل پاسخ خام برای بررسی رفتار quota detection ---
-            Log::info('SearchApiIo autocomplete DEBUG raw response', [
+            Log::info('SearchApiIo '.$engine.' DEBUG raw response', [
                 'query' => $query,
                 'status' => $response->status(),
                 'body_raw' => substr($response->body(), 0, 2000),
@@ -149,9 +183,9 @@ final class SearchApiIoAutocompleteClient
 
             // پاسخ SearchAPI.io مستقیماً در ریشه‌ی JSON کلید "suggestions"
             // دارد (طبق داکیومنت رسمی)، برخلاف JustSerp که زیر "data" است.
-            $suggestions = $response->json('suggestions', []);
+            $json = $response->json();
 
-            return is_array($suggestions) ? $suggestions : [];
+            return is_array($json) ? $json : [];
         }
 
         throw new RuntimeException('All active SearchAPI.io keys failed or ran out of quota.'.($lastError ? ' '.$lastError : ''));

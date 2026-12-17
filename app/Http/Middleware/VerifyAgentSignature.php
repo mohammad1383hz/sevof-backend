@@ -25,6 +25,13 @@ class VerifyAgentSignature
 
 public function handle(Request $request, Closure $next): Response
 {
+    // every later log line in this request carries the plugin's site URL (from user-agent) so one grep shows the whole flow
+    Log::withContext([
+        'wp_debug' => 'agent_in',
+        'user_agent' => $request->userAgent(),
+        'ip' => $request->ip(),
+    ]);
+
     Log::info('===== VerifyAgentSignature =====');
 
     $apiKey = $request->header('X-Agent-Key');
@@ -52,8 +59,16 @@ public function handle(Request $request, Closure $next): Response
         'status' => $connection?->status,
     ]);
 
+    if ($connection) {
+        Log::withContext([
+            'connection_id' => $connection->id,
+            'site_id' => $connection->site_id,
+            'site_domain' => $connection->site?->domain,
+        ]);
+    }
+
     if (! $connection) {
-        Log::warning('Connection not found');
+        Log::warning('Connection not found — plugin is using an api_key that no longer exists (old keys after reconnect / site re-added?)');
         return $this->reject($request, null, 401, 'Invalid authentication key.');
     }
 
@@ -82,7 +97,16 @@ public function handle(Request $request, Closure $next): Response
     ]);
 
     if (! $verified) {
-        Log::warning('Signature invalid');
+        $drift = ctype_digit((string) $timestamp) ? time() - (int) $timestamp : null;
+        Log::warning('Signature invalid', [
+            'server_time' => time(),
+            'clock_drift_seconds' => $drift,
+            'tolerance_seconds' => (int) config('wordpress_agent.timestamp_tolerance_seconds', 300),
+            'reason_guess' => $drift !== null && abs($drift) > (int) config('wordpress_agent.timestamp_tolerance_seconds', 300)
+                ? 'timestamp_expired (WP server clock wrong)'
+                : 'signature_mismatch (wrong client_secret/client_id in plugin, or path/body differs)',
+            'connection_client_id' => $connection->client_id,
+        ]);
         return $this->reject($request, $connection, 401, 'The request signature is invalid or expired.');
     }
 

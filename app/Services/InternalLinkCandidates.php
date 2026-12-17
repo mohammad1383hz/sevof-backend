@@ -28,9 +28,10 @@ class InternalLinkCandidates
     /**
      * @param  string  $topic  عنوان، کلمه‌ی کلیدی، تیترها و جستجوهای مقاله
      * @param  array<int, string>  $linkedUrls  لینک‌هایی که مقاله از قبل دارد (دوباره پیشنهاد نمی‌شوند)
+     * @param  string|null  $onlyKind  فقط صفحه‌های این نوع (مثل 'post' برای لینک گرفتن از پست‌های خود سایت)
      * @return array<int, array{url:string, title:string, kind:string, fresh:bool}> شماره (از ۱) => صفحه
      */
-    public function forPage(Site $site, ?string $selfUrl, string $topic, array $linkedUrls = []): array
+    public function forPage(Site $site, ?string $selfUrl, string $topic, array $linkedUrls = [], ?string $onlyKind = null): array
     {
         $topicTokens = $this->tokens($topic);
 
@@ -40,17 +41,21 @@ class InternalLinkCandidates
 
         $skip = collect([$selfUrl, ...$linkedUrls])->map(fn ($u) => PageUrl::hash($u))->filter()->flip();
         $metrics = app(SearchConsoleInsightsService::class)->pageMetrics($site);
+        $linkedTo = $this->linkedTo($site);
 
         $ranked = $this->pages($site)
-            ->reject(fn (array $p) => $skip->has($p['hash']))
-            ->map(function (array $p) use ($topicTokens, $metrics) {
+            ->reject(fn (array $p) => $skip->has($p['hash']) || ($onlyKind !== null && $p['kind'] !== $onlyKind))
+            ->map(function (array $p) use ($topicTokens, $metrics, $linkedTo) {
                 $score = count(array_intersect($topicTokens, $p['title_tokens'])) * 2
                     + count(array_intersect($topicTokens, $p['extra_tokens']));
                 // صفحه‌ی رتبه‌ی ۴ تا ۲۰ بیشترین سود را از لینک داخلی می‌برد (فقط اگر خودش مرتبط باشد)
                 $position = $metrics->get($p['hash'])['position'] ?? null;
-                $boost = ($p['fresh'] ? 1 : 0) + ($position !== null && $position >= 4 && $position <= 20 ? 1 : 0);
+                // صفحه‌ی یتیم (هیچ پستی به آن لینک نداده) را گوگل کم می‌بیند؛ لینک به آن بیشترین اثر را دارد.
+                // مقاله‌های خود یوتیکس بیشتر از همه یتیم می‌مانند (تازه‌اند و هیچ پست قدیمی به‌شان لینک نداده).
+                $orphan = $linkedTo !== null && ! $linkedTo->has($p['hash']);
+                $boost = ($p['fresh'] ? 1 : 0) + ($position !== null && $position >= 4 && $position <= 20 ? 1 : 0) + ($orphan ? 2 : 0);
 
-                return $p + ['score' => $score > 0 ? $score + $boost : $score];
+                return $p + ['score' => $score > 0 ? $score + $boost : $score, 'orphan' => $orphan];
             })
             ->filter(fn (array $p) => $p['score'] >= self::MIN_SCORE)
             ->sortByDesc('score')
@@ -59,10 +64,33 @@ class InternalLinkCandidates
 
         $out = [];
         foreach ($ranked as $i => $p) {
-            $out[$i + 1] = ['url' => $p['url'], 'title' => $p['title'], 'kind' => $p['kind'], 'fresh' => $p['fresh']];
+            $out[$i + 1] = ['url' => $p['url'], 'title' => $p['title'], 'kind' => $p['kind'], 'fresh' => $p['fresh'], 'orphan' => $p['orphan']];
         }
 
         return $out;
+    }
+
+    /**
+     * صفحه‌هایی که دست‌کم یک پست سایت به آن‌ها لینک داده (از بررسی ذخیره‌شده‌ی متن پست‌ها)؛ null اگر هنوز پستی بررسی نشده.
+     * shortcut: لینک‌های داخل مقاله‌های یوتیکس و منوها حساب نمی‌شوند؛ اگر یتیم اشتباه زیاد شد، آن‌ها هم خوانده شوند.
+     *
+     * @return Collection<string, bool>|null
+     */
+    protected function linkedTo(Site $site): ?Collection
+    {
+        $audits = WordpressArticle::where('site_id', $site->id)->whereNotNull('audit')->pluck('audit');
+
+        if ($audits->isEmpty()) {
+            return null;
+        }
+
+        $domain = (string) preg_replace('#^https?://#i', '', rtrim((string) $site->domain, '/'));
+
+        return $audits->flatMap(fn ($audit) => (array) ((is_array($audit) ? $audit : json_decode((string) $audit, true))['internal_urls'] ?? []))
+            ->map(fn ($u) => PageUrl::hash(str_starts_with((string) $u, '/') ? 'https://'.$domain.$u : (string) $u))
+            ->filter()
+            ->flip()
+            ->map(fn () => true);
     }
 
     /** @return Collection<int, array{hash:string, url:string, title:string, kind:string, fresh:bool, title_tokens:array, extra_tokens:array}> */
@@ -72,9 +100,9 @@ class InternalLinkCandidates
         $published = fn ($q) => $q->where('publish_status', 'published')
             ->where(fn ($w) => $w->whereNotNull('wp_permalink')->orWhereNotNull('shopify_url'));
 
-        $youtix = $published(Article::where('website_id', $site->id))
+        $sevof = $published(Article::where('website_id', $site->id))
             ->get(['id', 'title', 'focus_keyword', 'wp_permalink', 'shopify_url', 'published_at'])
-            ->map(fn (Article $a) => $this->page(SearchConsoleInsightsService::publicUrl($a), $a->title, 'youtix', $a->published_at >= $freshSince, (string) $a->focus_keyword));
+            ->map(fn (Article $a) => $this->page(SearchConsoleInsightsService::publicUrl($a), $a->title, 'sevof', $a->published_at >= $freshSince, (string) $a->focus_keyword));
 
         $products = $published(ProductArticle::where('site_id', $site->id))
             ->get(['id', 'title', 'wp_permalink', 'shopify_url', 'published_at'])
@@ -87,7 +115,7 @@ class InternalLinkCandidates
             ->map(fn (WordpressArticle $p) => $this->page($p->url, (string) $p->title, 'post', false, collect([...(array) $p->categories, ...(array) $p->tags])->pluck('name')->implode(' ')));
 
         // یک صفحه با چند منبع: نسخه‌ی یوتیکس (اطلاعات کامل‌تر) نگه داشته می‌شود
-        return $youtix->concat($products)->concat($posts)
+        return $sevof->concat($products)->concat($posts)
             ->filter(fn ($p) => $p !== null)
             ->unique('hash')
             ->values();

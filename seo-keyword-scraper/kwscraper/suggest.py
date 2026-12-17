@@ -61,7 +61,8 @@ def fetch_suggestions(
             last_error = e
             if attempt < retries:
                 time.sleep(sleep_after * (attempt + 1))
-    return []
+    # Raise instead of returning [] so callers can tell "Google has no suggestions" from "request failed".
+    raise RuntimeError(f"Google suggest request failed: {last_error}")
 
 
 def fetch_with_alpha(
@@ -110,17 +111,20 @@ def fetch_with_alpha(
 
     for letter in "abcdefghijklmnopqrstuvwxyz":
         q = f"{base} {letter}"
-        for row in fetch_suggestions(
-            q,
-            seed_query=seed,
-            client=client,
-            lang=lang,
-            country=country,
-            timeout=timeout,
-            retries=retries,
-            sleep_after=sleep_between,
-        ):
-            ordered.append(row)
+        try:
+            letter_rows = fetch_suggestions(
+                q,
+                seed_query=seed,
+                client=client,
+                lang=lang,
+                country=country,
+                timeout=timeout,
+                retries=retries,
+                sleep_after=sleep_between,
+            )
+        except RuntimeError:
+            continue  # one failed letter shouldn't drop the whole seed
+        ordered.extend(letter_rows)
 
     # Ordered dedupe: keep first occurrence
     deduped = list(dict.fromkeys(ordered))

@@ -54,4 +54,15 @@ class PersianTextTest extends TestCase
 
         $this->assertSame([], \App\Support\PersianText::latinWords($text, ['Youtix']));
     }
+
+    public function test_keyword_salad_title_is_detected(): void
+    {
+        foreach (['جارو برقی تعمیر قیمت', 'یخچال صدا علت', 'تولید محتوا هوش مصنوعی آموزش', 'لپ تاپ گیمینگ بهترین؟'] as $bad) {
+            $this->assertTrue(PersianText::isKeywordSalad($bad), $bad);
+        }
+
+        foreach (['قیمت تعمیر جارو برقی', 'جارو برقی رباتیک چیست', 'استعلام قیمت', 'راهنمای خرید هدست گیمینگ', 'تعمیر یخچال بهترین روش', 'قیمت هدست JBL + خرید'] as $good) {
+            $this->assertFalse(PersianText::isKeywordSalad($good), $good);
+        }
+    }
 }

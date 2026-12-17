@@ -57,6 +57,12 @@ class SiteLanguageDetector
     /** اطمینان در حالتی که اسکریپت غیرلاتین با قانون بالا انتخاب شده (بالای STRONG_CONFIDENCE). */
     protected const NON_LATIN_CONFIDENCE = 90;
 
+    /** زبان‌های هم‌خط با فارسی که فقط با تأیید خود متن پذیرفته می‌شوند. */
+    public const ARABIC_SCRIPT_NON_PERSIAN = ['ar', 'ur', 'ps', 'ku'];
+
+    /** سهم حروف پ چ ژ گ از حروف عربی‌خط که متن را قطعاً فارسی می‌کند (عربی این حروف را ندارد). */
+    protected const PERSIAN_LETTERS_MIN_SHARE = 0.01;
+
     /** کمتر از این تعداد حرف، متن برای تشخیص کافی نیست. */
     protected const MIN_LETTERS = 15;
 
@@ -164,7 +170,11 @@ class SiteLanguageDetector
         uasort($tally, fn ($a, $b) => $b['weight'] <=> $a['weight']);
         $winner = array_key_first($tally);
 
-        if ($tally[$winner]['weight'] < self::MIN_DECISION_WEIGHT) {
+        // سایت فارسی وردپرسی اغلب برای راست‌چین شدن lang="ar" دارد و AI هم از همان متن پیروی می‌کند؛
+        // پس عربی/اردو/پشتو/کردی بدون تأیید خود متن پذیرفته نمی‌شود (پیش‌فرض فارسی)
+        $contentConfirmed = $content['code'] === $winner;
+        if ($tally[$winner]['weight'] < self::MIN_DECISION_WEIGHT
+            || (in_array($winner, self::ARABIC_SCRIPT_NON_PERSIAN, true) && ! $contentConfirmed)) {
             return ['code' => null, 'confidence' => (int) $tally[$winner]['weight'], 'source' => 'weak', 'signals' => $signals];
         }
 
@@ -416,6 +426,11 @@ class SiteLanguageDetector
 
         // فارسی در برابر عربی
         $persianOnly = $count('\x{067E}\x{0686}\x{0698}\x{06AF}');   // پ چ ژ گ
+        // کلمات مشترک («فقط»، «حتی»، «کل»، «ای» جدا نوشته) و واژه‌های «ال»دار فارسی (الزامات، الکترود)
+        // متن فارسی را به عربی نزدیک می‌کنند؛ ولی متن عربی تقریباً هیچ‌وقت پ/چ/ژ/گ ندارد
+        if ($persianOnly / $letters >= self::PERSIAN_LETTERS_MIN_SHARE) {
+            return ['fa', 95];
+        }
         $persianDigits = $count('\x{06F0}-\x{06F9}');                 // ۰-۹
         $arabicDigits = $count('\x{0660}-\x{0669}');                  // ٠-٩
 

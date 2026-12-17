@@ -157,6 +157,8 @@ $promptSets = $writer->generateImagePrompts(
                 'image_gallery' => array_values($gallery),
             ]);
 
+            $references = app(\App\Services\Image\ProductReferenceImages::class)->forArticle($this->article);
+
             // ── تصویر شاخص (اجباری) ──
             $featuredBudget = max(
                 self::PER_IMAGE_MIN_SECONDS,
@@ -171,6 +173,8 @@ $promptSets = $writer->generateImagePrompts(
                     userIsPro: $isPaidUser,
                     maxWaitSeconds: $featuredBudget,
                     fileName: $featuredFileName,
+                    aspectRatio: $this->article->cover_aspect_ratio ?? '1:1',
+                    referenceImages: $references,
                 );
             } catch (Throwable $e) {
                 Log::error('GenerateArticleImageJob: featured image failed', [
@@ -225,6 +229,7 @@ $promptSets = $writer->generateImagePrompts(
                         userIsPro: $isPaidUser,
                         maxWaitSeconds: $budget,
                         fileName: $gallery[$i]['file_name'],
+                        referenceImages: $references,
                     );
 
                     $gallery[$i]['path'] = $result['path'];

@@ -12,9 +12,9 @@ use RuntimeException;
 trait UsesGapgptApiKey
 {
     /**
-     * درخواست chat/completions رو با یکی از کلیدهای فعال جدول gapgpt می‌زنه.
+     * درخواست chat/completions (یا مسیر دیگر سازگار با OpenAI مثل /embeddings) رو با یکی از کلیدهای فعال جدول gapgpt می‌زنه.
      */
-    protected function callGapgptChat(array $payload, int $timeout = 90): Response
+    protected function callGapgptChat(array $payload, int $timeout = 90, string $path = '/chat/completions'): Response
     {
         $timeout = max(1, $timeout);
 
@@ -62,7 +62,7 @@ trait UsesGapgptApiKey
                     ->connectTimeout(min(10, $requestTimeout))
                     ->timeout($requestTimeout)
                     ->retry(2, 1000, fn ($e) => $e instanceof ConnectionException, throw: false)
-                    ->post($baseUrl.'/chat/completions', $payload);
+                    ->post($baseUrl.$path, $payload);
             } catch (ConnectionException $e) {
                 Log::warning('[Gapgpt] خطای اتصال/timeout، تلاش با کلید بعدی', [
                     'host' => $host,

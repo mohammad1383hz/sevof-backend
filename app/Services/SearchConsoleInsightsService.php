@@ -184,17 +184,20 @@ class SearchConsoleInsightsService
      */
     public function queriesForPage(Site $site, string $pageHash, int $limit = 15): Collection
     {
+        // یک صفحه با چند شکل آدرس (www، اسلش آخر، encode) یک hash دارد؛ هر جستجو یک بار و جمع‌شده
         return DB::table('search_console_query_metrics')
             ->where('site_id', $site->id)
             ->where('page_hash', $pageHash)
+            ->groupBy('query')
+            ->selectRaw('query, SUM(clicks) as clicks, SUM(impressions) as impressions, SUM(position * impressions) / NULLIF(SUM(impressions), 0) as position')
             ->orderByDesc('impressions')
             ->limit($limit)
-            ->get(['query', 'clicks', 'impressions', 'ctr', 'position'])
+            ->get()
             ->map(fn ($r) => [
                 'query' => (string) $r->query,
                 'clicks' => (int) $r->clicks,
                 'impressions' => (int) $r->impressions,
-                'ctr' => round((float) $r->ctr, 4),
+                'ctr' => $r->impressions > 0 ? round($r->clicks / $r->impressions, 4) : 0.0,
                 'position' => $r->position !== null ? round((float) $r->position, 1) : null,
             ]);
     }
@@ -224,7 +227,7 @@ class SearchConsoleInsightsService
         $lines = ["Google Search Console — real searches from this site's own data (last 28 days). Never invent volume or numbers."];
 
         if ($opportunities->isNotEmpty()) {
-            $lines[] = "A) Opportunities: people search these and the site appears in Google, but none of its pages is on the first page (best position > 8). Build ideas around these exact searches first, keeping the searcher's own wording in the title; one idea may cover several close searches.";
+            $lines[] = "A) Opportunities: people search these and the site appears in Google, but none of its pages is on the first page (best position > 8). Prefer these searches, keeping the searcher's own wording in the title; one idea may cover several close searches. The site appearing for a search does NOT mean its searcher is a customer: skip any of these searches whose searcher is not looking for what this site sells or does, and especially any search about a place, building, organization or event belonging to someone else (a mosque, hospital, school, office...) — its address, location, directions or opening hours is never an article for this site.";
 
             foreach ($opportunities as $r) {
                 $lines[] = sprintf('- %s | impressions: %d | best position: %.1f', $r->query, $r->impressions, $r->best_position);

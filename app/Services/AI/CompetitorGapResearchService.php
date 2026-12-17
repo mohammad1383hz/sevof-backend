@@ -100,6 +100,11 @@ class CompetitorGapResearchService
             'competitor_domains' => array_keys($serp['competitor_agg']),
         ]);
 
+        // نتایج گوگل برای هیچ کلمه‌ای نیامد (کلید سرویس جستجو تمام شده): مشکل سایت کاربر یا نبودِ رقیب نیست
+        if ($serp['per_keyword'] === []) {
+            throw new RuntimeException('سرویس دریافت نتایج گوگل موقتاً در دسترس نیست؛ مشکل از سایت شما نیست. کمی بعد دوباره امتحان کنید.');
+        }
+
         if ($serp['competitor_agg'] === []) {
             throw new RuntimeException('No real competitors were found in Google for these keywords.');
         }

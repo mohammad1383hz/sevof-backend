@@ -20,8 +20,19 @@ final class ContentAudit
 
     public const MEDIUM = 'medium';
 
+    /** تیتری که بخش پرسش‌های متداول را نشان می‌دهد. */
+    public const FAQ_HEADING = '(?:سوال|سؤال|پرسش|FAQ)';
+
+    public const CONCLUSION_HEADING = '(?:جمع[\s‌]?بندی|نتیجه[\s‌]?گیری|سخن پایانی|کلام آخر|حرف آخر|conclusion)';
+
+    /** مقاله‌های صفحه‌ی اول گوگل معمولاً بیشتر از این‌اند؛ کمتر از آن یعنی احتمالاً زیرموضوعی جا افتاده. */
+    public const SHORT_WORDS = 1200;
+
+    /** پاراگرافی بلندتر از این روی موبایل دیوار متن است و خواننده رهایش می‌کند. */
+    public const LONG_PARAGRAPH_WORDS = 120;
+
     /**
-     * @return array{words:int, internal_links:int, external_links:int, headings:int, outdated_years:array<int, int>, internal_urls:array<int, string>}
+     * @return array{words:int, internal_links:int, external_links:int, headings:int, outdated_years:array<int, int>, internal_urls:array<int, string>, has_faq:bool, lists:int}
      */
     public static function audit(string $content, string $format, ?string $siteDomain): array
     {
@@ -37,7 +48,73 @@ final class ContentAudit
                 : preg_match_all('/^\s{0,3}#{2,4}\s/m', $content),
             'outdated_years' => self::outdatedYears($text),
             'internal_urls' => array_slice($links['internal'], 0, 100),
+            // بلوک FAQ افزونه‌های سئو هم پرسش‌های متداول است
+            'has_faq' => $format === RefreshBlocks::HTML
+                ? (bool) preg_match('/<h[2-4]\b[^>]*>(?:(?!<\/h[2-4]).)*?'.self::FAQ_HEADING.'|wp:(?:rank-math|yoast)\/faq-block|FAQPage/isu', $content)
+                : (bool) preg_match('/^\s{0,3}#{2,4}\s.*'.self::FAQ_HEADING.'/miu', $content),
+            'lists' => $format === RefreshBlocks::HTML
+                ? preg_match_all('/<(?:ul|ol)[\s>]/i', $content)
+                : preg_match_all('/^\s{0,3}(?:[-*+]|\d+[.)])\s+\S/m', $content),
+            'has_conclusion' => $format === RefreshBlocks::HTML
+                ? (bool) preg_match('/<h[2-4]\b[^>]*>(?:(?!<\/h[2-4]).)*?'.self::CONCLUSION_HEADING.'/isu', $content)
+                : (bool) preg_match('/^\s{0,3}#{2,4}\s.*'.self::CONCLUSION_HEADING.'/miu', $content),
+            // عنوان مقاله را قالب H1 می‌کند؛ H1 داخل متن یعنی دو H1 روی صفحه
+            'h1' => $format === RefreshBlocks::HTML ? preg_match_all('/<h1[\s>]/i', $content) : preg_match_all('/^\s{0,3}#\s/m', $content),
+            'images_without_alt' => $format === RefreshBlocks::HTML ? count(PostHtml::imagesWithoutAlt($content)) : preg_match_all('/!\[\s*\]\(/u', $content),
+            'long_paragraphs' => count(array_filter(self::paragraphs($content, $format), fn (string $p) => self::words($p) > self::LONG_PARAGRAPH_WORDS)),
         ];
+    }
+
+    /** @return array<int, string> متن ساده‌ی هر پاراگراف */
+    protected static function paragraphs(string $content, string $format): array
+    {
+        if ($format === RefreshBlocks::HTML) {
+            preg_match_all('/<p\b[^>]*>([\s\S]*?)<\/p\s*>/i', $content, $m);
+
+            return array_map(fn (string $p) => self::plainText($p, $format), $m[1]);
+        }
+
+        $blocks = preg_split('/\n[ \t]*\n/', $content) ?: [];
+
+        return array_map(fn (string $p) => self::plainText($p, $format), array_filter($blocks, fn (string $b) => ! preg_match('/^\s*(#|[-*+]\s|\d+[.)]\s|\||!\[)/', $b)));
+    }
+
+    /**
+     * کارهای مشخصی که به‌روزرسانی این مقاله باید انجام دهد (برای AI)، علاوه بر ایرادهای issues.
+     * audit قدیمی که کلید تازه را ندارد، آن کار را «نامعلوم» حساب می‌کند و نمی‌خواهد.
+     *
+     * @param  array<string, mixed>  $audit  خروجی audit
+     * @return array<int, string>
+     */
+    public static function refreshTasks(array $audit, string $format): array
+    {
+        $words = (int) ($audit['words'] ?? 0);
+        $tasks = [];
+
+        if (($audit['has_faq'] ?? true) === false && $words >= 300) {
+            $tasks[] = $format === RefreshBlocks::HTML
+                ? 'مقاله بخش پرسش‌های متداول ندارد: یک بخش تازه بساز با insert_after روی آخرین بلوکِ بخشی که درست قبل از جمع‌بندی است (اگر جمع‌بندی ندارد، آخرین بلوک مقاله). محتوا با <h2>سوالات متداول</h2> شروع شود، بعد ۵ سؤال واقعی جستجوکننده‌ها (اول از جستجوهای سرچ کنسول، بعد سؤال‌هایی که معمولاً در «سؤالات مرتبط» گوگل برای این موضوع می‌آید) هر کدام با <h3> و جواب مستقیم ۴۰ تا ۸۰ کلمه‌ای در <p>. سؤال تکراریِ حرف‌های خود مقاله نباشد.'
+                : 'مقاله بخش پرسش‌ها ندارد: در آخرین بخش پیش از جمع‌بندی، ۵ سؤال واقعی جستجوکننده‌ها را هر کدام با ### و یک جواب مستقیم ۴۰ تا ۸۰ کلمه‌ای اضافه کن.';
+        }
+
+        if ((int) ($audit['lists'] ?? 1) === 0 && $words >= 400) {
+            $tasks[] = 'مقاله هیچ فهرستی ندارد: دست‌کم یک جا که مراحل، معیارهای انتخاب یا مقایسه آمده را با فهرست (ul/ol یا -) خواناتر کن؛ در replace همان پاراگراف یا در متن تازه.';
+        }
+
+        if (($audit['has_conclusion'] ?? true) === false && $words >= 600 && $format === RefreshBlocks::HTML) {
+            $tasks[] = 'مقاله جمع‌بندی ندارد: یک بخش کوتاه آخر مقاله اضافه کن (insert_after روی آخرین بلوک مقاله، بعد از پرسش‌های متداول اگر آن را هم می‌سازی) که با <h2>جمع‌بندی</h2> شروع شود: نکته‌های اصلی در دو سه جمله یا یک فهرست کوتاه، و قدم بعدی خواننده (اگر مقاله تجاری است، استعلام یا سفارش از همین سایت).';
+        }
+
+        if ((int) ($audit['long_paragraphs'] ?? 0) > 0) {
+            $tasks[] = self::fa((int) $audit['long_paragraphs']).' پاراگراف خیلی بلند (بیش از '.self::fa(self::LONG_PARAGRAPH_WORDS).' کلمه) دارد: مهم‌ترین‌هایشان را در replace به دو سه پاراگراف کوتاه‌تر یا یک فهرست بشکن، بدون حذف حرفی.';
+        }
+
+        if ($words > 0 && $words < self::SHORT_WORDS) {
+            $tasks[] = 'متن کوتاه است ('.self::fa($words).' کلمه): زیرموضوع‌هایی که جستجوکننده لازم دارد و در مقاله نیست را با ۲ تا ۳ بخش تازه (زیرتیتر h3/### و متن) اضافه کن؛ حدود '
+                .self::fa(min(900, max(300, self::SHORT_WORDS - $words))).' کلمه‌ی مفید تازه، نه پرحرفی.';
+        }
+
+        return $tasks;
     }
 
     /**
@@ -131,8 +208,10 @@ final class ContentAudit
         $today = self::today($now);
 
         if ($titleYears !== []) {
+            // a Gregorian year in the title is compared with the current Gregorian year, not the Jalali one
+            $current = $titleYears[0] >= 1900 ? $today['gregorian_year'] : $today['jalali_year'];
             $issues[] = self::issue('outdated_year_title', self::HIGH, 'Outdated year in title',
-                'The title mentions '.$titleYears[0].', so users and Google see the article as old (current year: '.($titleYears[0] >= 2000 ? $today['gregorian_year'] : $today['jalali_year']).').');
+                'The title mentions '.$titleYears[0].', so users and Google see the article as old (current year: '.$current.').');
         }
 
         if ($audit !== null) {
@@ -157,6 +236,21 @@ final class ContentAudit
             if ($words > 0 && $words < self::THIN_WORDS) {
                 $issues[] = self::issue('thin_content', self::MEDIUM, 'Thin content',
                     "Only {$words} words; it probably doesn't answer everything searchers want to know.");
+            }
+
+            if (($audit['has_faq'] ?? true) === false && $words >= self::THIN_WORDS) {
+                $issues[] = self::issue('no_faq', self::MEDIUM, 'بدون پرسش‌های متداول',
+                    'به سؤال‌های رایج جستجوکننده‌ها جواب کوتاه و مستقیم نداده؛ بخش پرسش‌ها هم به خواننده کمک می‌کند هم اسکیمای FAQ را ممکن می‌کند.');
+            }
+
+            if ((int) ($audit['h1'] ?? 0) > 0) {
+                $issues[] = self::issue('h1_in_content', self::MEDIUM, 'تیتر H1 اضافه',
+                    'متن مقاله خودش تیتر H1 دارد، در حالی که عنوان مقاله H1 صفحه است؛ دو H1 ساختار صفحه را برای گوگل مبهم می‌کند. در آپدیت به H2 تبدیل می‌شود.');
+            }
+
+            if ((int) ($audit['images_without_alt'] ?? 0) > 0) {
+                $issues[] = self::issue('img_alt_missing', self::MEDIUM, 'تصویر بدون alt',
+                    self::fa((int) $audit['images_without_alt']).' تصویر داخل متن متن جایگزین (alt) ندارد؛ گوگل نمی‌فهمد تصویر چیست و در جستجوی تصویر دیده نمی‌شود.');
             }
 
             if ($words >= 600 && (int) ($audit['headings'] ?? 0) === 0) {

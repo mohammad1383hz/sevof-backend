@@ -4,17 +4,29 @@ namespace App\Services\AI;
 
 use App\Exceptions\InsufficientCreditException;
 use App\Jobs\GenerateArticleRefreshJob;
+use App\Models\AgentSetting;
 use App\Models\ArticleRefresh;
+use App\Models\Banner;
+use App\Models\Site;
+use App\Models\SiteConnection;
 use App\Models\WordpressArticle;
 use App\Services\SearchConsoleInsightsService;
 use App\Services\SubscriptionService;
 use App\Services\TokenUsageService;
 use App\Services\Wp\PastPostsService;
+use App\Services\SeoAudit\SeoAuditFixService;
+use App\Support\AutopilotScheduleText;
+use App\Support\ContentAudit;
+use App\Support\ContentLanguage;
 use App\Support\PageUrl;
+use App\Support\PersianText;
 use App\Support\PostHtml;
 use App\Support\RefreshBlocks;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 /**
  * «آپدیت مقاله‌های گذشته»: به‌روزرسانی پست‌های قدیمی خود سایت (نه ساخته‌ی یوتیکس) روی HTML خام وردپرس.
@@ -26,15 +38,27 @@ use RuntimeException;
  */
 class PastArticleRefreshService extends ArticleRefreshService
 {
+    /** سقف تصویرهای بدون alt در یک به‌روزرسانی (کنترل طول پرامپت و خروجی). */
+    protected const MAX_ALT_IMAGES = 15;
+
+    /** کلاس خط «آخرین به‌روزرسانی» تا آپدیت بعدی همان خط را تازه کند، نه خط دوم بسازد. */
+    protected const UPDATED_CLASS = 'yx-updated';
+
+    /** جای بنر در متن؛ افزونه (۱.۱۵.۰ به بعد) آن را با خود بنر عوض می‌کند و نسخه‌ی قدیمی نادیده‌اش می‌گیرد. */
+    public const BANNER_MARK = '<!--sevof-banner-->';
+
     /** پیام فارسی برای پستی که با صفحه‌ساز ساخته شده یا ویرایشش امن نیست. */
     public const NOT_EDITABLE_MESSAGES = [
-        'elementor' => 'این مقاله با المنتور ساخته شده؛ متنش داخل صفحه‌ساز است و از اینجا ویرایش نمی‌شود.',
+        // افزونه‌ی زیر ۱.۱۳.۰ همه‌ی پست‌های المنتوری را این‌طور گزارش می‌کند
+        'elementor' => 'این مقاله با المنتور ساخته شده؛ افزونه‌ی یوتیکس سایت را به نسخه‌ی ۱.۱۳.۰ یا بالاتر به‌روز کنید تا متنش قابل آپدیت شود.',
+        'elementor_no_text' => 'این مقاله با المنتور ساخته شده ولی ابزارک «ویرایشگر متن» یا «تیتر» ندارد که بشود آپدیتش کرد.',
         'divi' => 'این مقاله با صفحه‌ساز دیوی ساخته شده و از اینجا ویرایش نمی‌شود.',
         'wpbakery' => 'این مقاله با صفحه‌ساز WPBakery ساخته شده و از اینجا ویرایش نمی‌شود.',
         'beaver' => 'این مقاله با صفحه‌ساز Beaver ساخته شده و از اینجا ویرایش نمی‌شود.',
         'oxygen' => 'این مقاله با صفحه‌ساز Oxygen ساخته شده و از اینجا ویرایش نمی‌شود.',
         'bricks' => 'این مقاله با صفحه‌ساز Bricks ساخته شده و از اینجا ویرایش نمی‌شود.',
         'thrive' => 'این مقاله با Thrive ساخته شده و از اینجا ویرایش نمی‌شود.',
+        'betheme' => 'این مقاله با صفحه‌ساز قالب BeTheme ساخته شده و بخش متنی قابل ویرایشی ندارد.',
         'empty' => 'این مقاله متنی برای به‌روزرسانی ندارد.',
         'too_large' => 'این مقاله برای به‌روزرسانی خودکار بیش از حد بزرگ است.',
     ];
@@ -54,7 +78,7 @@ class PastArticleRefreshService extends ArticleRefreshService
         return self::NOT_EDITABLE_MESSAGES[$reason] ?? 'این مقاله از اینجا قابل ویرایش نیست.';
     }
 
-    public function startForPost(WordpressArticle $post): ArticleRefresh
+    public function startForPost(WordpressArticle $post, string $trigger = ArticleRefresh::TRIGGER_MANUAL, ?string $instructions = null): ArticleRefresh
     {
         $site = $post->site;
         $user = $site?->user;
@@ -89,13 +113,14 @@ class PastArticleRefreshService extends ArticleRefreshService
             'article_id' => null,
             'wordpress_article_id' => $post->id,
             'status' => ArticleRefresh::STATUS_QUEUED,
-            'trigger' => ArticleRefresh::TRIGGER_MANUAL,
+            'trigger' => $trigger,
             'reason' => $reason,
+            'instructions' => $instructions,
             'metrics' => $metrics !== [] ? $metrics + ['potential_clicks' => $this->insights->refreshReason($metrics)['potential_clicks'] ?? null] : null,
             'queries' => $hash ? $this->insights->queriesForPage($site, $hash, self::MAX_QUERIES)->all() : [],
         ]);
 
-        GenerateArticleRefreshJob::dispatch($refresh->id);
+        GenerateArticleRefreshJob::dispatch($refresh->id)->onConnection($trigger === ArticleRefresh::TRIGGER_AGENT ? 'redis-background' : null);
 
         return $refresh;
     }
@@ -136,11 +161,13 @@ class PastArticleRefreshService extends ArticleRefreshService
             'content' => (string) $remote['content'],
             'modified' => (string) $remote['modified'],
             'seo_plugin' => $seoPlugin,
+            // افزونه‌ی قدیمی این را برنمی‌گرداند؛ برگرداندن یعنی پاک کردن اسکیمایی که یوتیکس گذاشته
+            'faq_schema' => (string) ($remote['faq_schema'] ?? ''),
             // عنوان/توضیح گوگل فقط وقتی افزونه‌ی سئو هست که بشود نوشت و دوباره برگرداند
-            'meta' => $seoPlugin ? [
+            'meta' => ($seoPlugin ? [
                 'meta_title' => (string) ($remote['seo']['meta_title'] ?? ''),
                 'meta_description' => (string) ($remote['seo']['meta_description'] ?? ''),
-            ] : [],
+            ] : []) + ['title' => (string) ($remote['title'] ?? $post->title)],
             'sections' => array_map(fn (array $s) => ['id' => $s['id'], 'type' => $s['type'], 'heading' => $s['heading'], 'content' => $s['html']], $sections),
         ]]);
 
@@ -168,17 +195,39 @@ class PastArticleRefreshService extends ArticleRefreshService
             $post->modified_at ?? $post->published_at,
             (array) $refresh->queries,
             $this->posts->storeAudit($post, $remote, $site->domain),
-        );
+        ) + ['images' => $this->imagesWithoutAlt($refresh->before['sections'])];
         $result = $this->proposeEdits(
             $refresh,
-            ['title' => $post->title, 'focus_keyword' => null, 'meta_title' => $beforeMeta['meta_title'] ?? null, 'meta_description' => $beforeMeta['meta_description'] ?? null],
+            ['title' => $beforeMeta['title'], 'focus_keyword' => null, 'meta_title' => $beforeMeta['meta_title'] ?? null, 'meta_description' => $beforeMeta['meta_description'] ?? null],
             $documentSections,
             RefreshBlocks::HTML,
             $this->textModelForUser($user),
             $context,
         );
 
-        $this->finish($refresh, $result, $seoPlugin ? $this->cleanMeta($result['plan'], $beforeMeta) : []);
+        $aiEdits = collect($result['sections'])->sum(fn (array $s) => count($s['edits'] ?? []));
+        [$result, $titleMeta] = $this->updateYears($result, $refresh->before['sections'], RefreshBlocks::HTML, $beforeMeta['title']);
+        $result = $this->codeFixes($result, $refresh->before['sections'], $context['images']);
+        $result['sections'] = self::matchTagAttributes($result['sections'], $refresh->before['sections']);
+        $result = $this->withBanner($result, $site, $refresh->before['sections']);
+
+        // تاریخ به‌روزرسانی فقط وقتی متن واقعاً عوض شده (نه برای یک جمله یا فقط alt) و صاحب سایت خاموشش نکرده
+        if ($aiEdits >= 3 && AgentSetting::where('site_id', $site->id)->value('refresh_show_updated_date') !== false) {
+            $result = $this->withUpdatedDate($result, $refresh->before['sections'][0]);
+        }
+
+        // اسکیمای FAQ از متن نهایی (پرسش‌های تازه یا قبلی)؛ اگر همان است که الان روی سایت هست، تغییری نیست
+        $faq = PostHtml::faqSchema($this->finalContent($refresh->before['sections'], $result['sections']));
+        // صفحه‌ی Mixin جایی برای اسکیما ندارد
+        if ($faq && $seoPlugin !== 'mixin' && $faq != json_decode((string) ($remote['faq_schema'] ?? ''), true)) {
+            $result['faq_schema'] = $faq;
+            $result['plan']['summary'] = trim(($result['plan']['summary'] ?? '').' '.(ContentLanguage::isPersian($this->language)
+                ? 'اسکیمای پرسش‌های متداول (FAQPage) هم برای '.count($faq['mainEntity']).' سؤال این مقاله ساخته شد.'
+                : 'FAQPage structured data was also built for '.count($faq['mainEntity']).' questions of this article.'));
+        }
+
+        $this->finish($refresh, $result, ($seoPlugin ? $this->cleanMeta($result['plan'], $beforeMeta) : []) + $titleMeta);
+        $this->autoPublish($refresh);
     }
 
     /** نسخه‌ی تازه روی سایت؛ فقط اگر پست از لحظه‌ی خواندن در وردپرس تغییر نکرده باشد. */
@@ -186,13 +235,242 @@ class PastArticleRefreshService extends ArticleRefreshService
     {
         $before = (array) $refresh->before;
         $after = (array) $refresh->after;
-        $replacements = collect($after['sections'] ?? [])->pluck('content', 'id')->all();
-        $content = PostHtml::join(array_map(
-            fn (array $s) => $replacements[$s['id']] ?? $s['content'],
-            $before['sections'] ?? [],
-        ));
+        $content = $this->finalContent($before['sections'] ?? [], $after['sections'] ?? []);
+        $faq = empty($after['faq_schema']) ? [] : ['faq_schema' => json_encode($after['faq_schema'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)];
+        $banner = ! empty($after['banner_id']) && ($banner = Banner::find($after['banner_id'])) ? ['banner' => $this->bannerPayload($banner)] : [];
 
-        $this->push($refresh, $content, $after['meta'] ?? [], (string) ($before['modified'] ?? ''), ArticleRefresh::STATUS_APPLIED, ArticleRefresh::STATUS_READY);
+        $this->push($refresh, $content, ($after['meta'] ?? []) + $faq + $banner, (string) ($before['modified'] ?? ''), ArticleRefresh::STATUS_APPLIED, ArticleRefresh::STATUS_READY);
+    }
+
+    /**
+     * تصویرهای بدون alt برای همان فراخوانی AI (شماره از ۱)، با تیتر بخش و متن کنار تصویر.
+     *
+     * @param  array<int, array{heading:string, content:string}>  $sections
+     * @return array<int, array{tag:string, file:string, section:string, near:string}>
+     */
+    protected function imagesWithoutAlt(array $sections): array
+    {
+        $images = [];
+
+        foreach ($sections as $section) {
+            foreach (PostHtml::imagesWithoutAlt($section['content']) as $image) {
+                $after = substr($section['content'], strpos($section['content'], $image['tag']) + strlen($image['tag']), 600);
+                $images[$image['tag']] ??= [
+                    'tag' => $image['tag'],
+                    'file' => $image['file'],
+                    'section' => $section['heading'],
+                    'near' => Str::limit(ContentAudit::plainText(mb_convert_encoding($after, 'UTF-8', 'UTF-8'), RefreshBlocks::HTML), 160),
+                ];
+            }
+        }
+
+        $images = array_slice(array_values($images), 0, self::MAX_ALT_IMAGES);
+
+        return $images === [] ? [] : array_combine(range(1, count($images)), $images);
+    }
+
+    /**
+     * کارهایی که بدون نوشتن متن تازه درست می‌شوند: alt تصویرها (متن از همان فراخوانی AI) و H1 اضافه‌ی داخل متن.
+     *
+     * @param  array<int, array{id:int, heading:string, content:string}>  $before
+     * @param  array<int, array{tag:string, file:string}>  $images
+     */
+    protected function codeFixes(array $result, array $before, array $images): array
+    {
+        $persian = ContentLanguage::isPersian($this->language);
+        $alts = [];
+
+        foreach ((array) ($result['plan']['image_alts'] ?? []) as $item) {
+            $image = $images[(int) ($item['image'] ?? 0)] ?? null;
+            $alt = trim((string) preg_replace('/\s+/u', ' ', strip_tags((string) ($item['alt'] ?? ''))), " \t\"'«»");
+
+            if ($image && mb_strlen($alt) >= 3 && mb_strlen($alt) <= 125 && ! in_array($alt, array_column($alts, 'alt'), true)) {
+                $alts[$image['tag']] = ['alt' => $persian ? PersianText::normalize($alt) : $alt, 'file' => $image['file']];
+            }
+        }
+
+        $sections = collect($result['sections'])->keyBy('id')->all();
+        $number = (int) collect($result['sections'])->flatMap(fn (array $s) => array_column($s['edits'] ?? [], 'n'))->max();
+
+        foreach ($before as $section) {
+            foreach ($alts as $tag => $alt) {
+                if (str_contains($section['content'], $tag)) {
+                    $this->patchSection($sections, $section, fn (string $c) => str_replace($tag, SeoAuditFixService::setAttribute($tag, 'alt', $alt['alt']), $c), [
+                        'why' => $persian ? 'متن جایگزین (alt) تصویر نوشته شد تا گوگل بفهمد تصویر چیست.' : 'Alt text was written for the image so Google understands it.',
+                        'before' => $alt['file'],
+                        'after' => $alt['alt'],
+                    ], $number);
+                }
+            }
+
+            $this->patchSection($sections, $section, fn (string $c) => PostHtml::scrollableTables($c), [
+                'why' => $persian ? 'جدول داخل قاب اسکرول افقی رفت تا در موبایل از صفحه بیرون نزند.' : 'The table now scrolls sideways on phones instead of overflowing the page.',
+                'before' => $persian ? 'جدول بدون اسکرول موبایل' : 'Table without mobile scroll',
+                'after' => $persian ? 'جدول با اسکرول افقی در موبایل' : 'Table with sideways scroll on mobile',
+            ], $number);
+
+            if (preg_match('/<h1\b[^>]*>([\s\S]*?)<\/h1\s*>/i', $section['content'], $h1)) {
+                $this->patchSection($sections, $section, fn (string $c) => PostHtml::demoteH1($c), [
+                    'why' => $persian ? 'تیتر H1 داخل متن H2 شد؛ صفحه فقط یک H1 (عنوان مقاله) لازم دارد.' : 'The H1 inside the text became an H2; the page needs one H1 (the title).',
+                    'before' => 'H1: '.ContentAudit::plainText($h1[1], RefreshBlocks::HTML),
+                    'after' => 'H2: '.ContentAudit::plainText($h1[1], RefreshBlocks::HTML),
+                ], $number);
+            }
+        }
+
+        $order = array_flip(array_column($before, 'id'));
+        uasort($sections, fn (array $a, array $b) => ($order[$a['id']] ?? 0) <=> ($order[$b['id']] ?? 0));
+        $result['sections'] = array_values($sections);
+
+        return $result;
+    }
+
+    /**
+     * بنر سایت (مثل مقاله‌های یوتیکس) بعد از بخش اول پست: یکی از بنرهای ساخته‌شده‌ی سایت، وگرنه یک بنر تازه.
+     * در متن فقط یک نشانه می‌رود و افزونه بنر را با لوگوی آپلودشده در سایت جایش می‌گذارد؛ پس فقط وردپرس
+     * با افزونه‌ی تازه، و نه برای پستی که بنر یوتیکس دارد یا با صفحه‌ساز است.
+     *
+     * @param  array<int, array{id:int, heading:string, content:string}>  $before
+     */
+    protected function withBanner(array $result, Site $site, array $before): array
+    {
+        $connection = $this->posts->connection($site);
+        $content = implode('', array_column($before, 'content'));
+
+        if (! $connection instanceof SiteConnection
+            || version_compare((string) $connection->plugin_version, PastPostsService::BANNER_MIN_VERSION, '<')
+            || str_contains($content, 'sevof-banner') || str_contains($content, '<!-- sevof:be ')
+            || ! ($banner = $this->siteBanner($site))) {
+            return $result;
+        }
+
+        $persian = ContentLanguage::isPersian($this->language);
+        $sections = collect($result['sections'])->keyBy('id')->all();
+        $number = (int) collect($result['sections'])->flatMap(fn (array $s) => array_column($s['edits'] ?? [], 'n'))->max();
+        $this->patchSection($sections, $before[0], fn (string $c) => rtrim($c)."\n\n".self::BANNER_MARK."\n\n", [
+            'why' => $persian ? 'بنر سایت بعد از مقدمه آمد تا خواننده به محصولات و خدمات شما برسد.' : 'The site banner was added after the introduction.',
+            'before' => null,
+            'after' => $persian ? 'بنر '.$banner->site_name : 'Banner: '.$banner->site_name,
+        ], $number);
+
+        // پیش‌نمایش خود بنر را نشان می‌دهد؛ متن ذخیره‌شده فقط نشانه دارد
+        $entry = &$sections[$before[0]['id']];
+        $entry['display'] = str_replace(self::BANNER_MARK, '<div class="sevof-banner">'.$banner->html.'</div>', $entry['display'] ?? $entry['content']);
+        unset($entry);
+
+        $order = array_flip(array_column($before, 'id'));
+        uasort($sections, fn (array $a, array $b) => ($order[$a['id']] ?? 0) <=> ($order[$b['id']] ?? 0));
+        $result['sections'] = array_values($sections);
+        $result['banner_id'] = $banner->id;
+
+        return $result;
+    }
+
+    /** یکی از بنرهای آماده‌ی سایت (بدون هزینه)؛ اگر سایت هنوز بنری ندارد یکی ساخته می‌شود. ساخته نشد = بدون بنر. */
+    protected function siteBanner(Site $site): ?Banner
+    {
+        $ready = fn () => Banner::where('site_id', $site->id)->where('status', Banner::STATUS_GENERATED)->whereNotNull('html')->inRandomOrder()->first();
+
+        try {
+            // همان قفل ساخت بنر مقاله‌ها، تا دو کار هم‌زمان دو بنر برای یک سایت نسازند
+            return $ready() ?? Cache::lock("site-banner:{$site->id}", 150)->block(60, fn () => $ready() ?? app(BannerGeneratorService::class)->generateForSite($site, ['article_refresh_id' => $this->refreshId]));
+        } catch (Throwable $e) {
+            Log::warning('ai.article_refresh.banner_skipped', ['refresh_id' => $this->refreshId, 'error' => $e->getMessage()]);
+
+            return null;
+        }
+    }
+
+    /** همان بسته‌ای که مقاله‌های یوتیکس با آن بنر می‌گیرند (لوگو هم فرستاده می‌شود تا در سایت آپلود شود). */
+    protected function bannerPayload(Banner $banner): array
+    {
+        $logo = app(SiteLogoResolver::class)->bannerLogoWebp($banner->logo_url, (int) $banner->site_id);
+
+        return array_filter([
+            'id' => $banner->id,
+            'html' => $banner->html,
+            'logo_url' => $banner->logo_url,
+            'site_name' => $banner->site_name,
+            'logo' => $logo === null ? null : ['filename' => $logo['filename'], 'mime' => 'image/webp', 'base64' => base64_encode($logo['contents'])],
+        ], fn ($value) => $value !== null && $value !== '');
+    }
+
+    /**
+     * خط «آخرین به‌روزرسانی» اول پست (یا همان خط قبلی‌اش با تاریخ تازه)، تا خواننده و گوگل تازگی واقعی را ببینند.
+     *
+     * @param  array{id:int, heading:string, content:string}  $first  بخش اول پست در نسخه‌ی فعلی
+     */
+    protected function withUpdatedDate(array $result, array $first): array
+    {
+        $persian = ContentLanguage::isPersian($this->language);
+        $line = '<p class="'.self::UPDATED_CLASS.'">'.($persian
+            ? 'آخرین به‌روزرسانی: '.AutopilotScheduleText::toPersianDigits(ContentAudit::today()['jalali'])
+            : 'Last updated: '.now()->format('F j, Y')).'</p>';
+        $existing = '/<p class="'.self::UPDATED_CLASS.'">[\s\S]*?<\/p>/';
+
+        $sections = collect($result['sections'])->keyBy('id')->all();
+        $number = (int) collect($result['sections'])->flatMap(fn (array $s) => array_column($s['edits'] ?? [], 'n'))->max();
+        $this->patchSection($sections, $first, fn (string $c) => preg_match($existing, $c) ? (string) preg_replace($existing, $line, $c, 1) : $line."\n\n".$c, [
+            'why' => $persian ? 'تاریخ آخرین به‌روزرسانی بالای مقاله آمد تا خواننده و گوگل تازگی آن را ببینند.' : 'The last-updated date is shown at the top of the article.',
+            'before' => null,
+            'after' => strip_tags($line),
+        ], $number);
+
+        $order = array_flip(array_column((array) $result['sections'], 'id'));
+        uasort($sections, fn (array $a, array $b) => ($a['id'] === $first['id'] ? -1 : ($b['id'] === $first['id'] ? 1 : ($order[$a['id']] ?? 0) <=> ($order[$b['id']] ?? 0))));
+        $result['sections'] = array_values($sections);
+
+        return $result;
+    }
+
+    /**
+     * @param  array<int, array{id:int, content:string}>  $before  بخش‌های پست به ترتیب
+     * @param  array<int, array{id:int, content:string}>  $changed  بخش‌های تغییرکرده
+     */
+    /**
+     * پاراگراف، تیتر و آیتم لیستی که تازه نوشته شده، همان ویژگی‌ای را می‌گیرد که بیشتر همان تگ‌ها در پست دارند.
+     * khorshidsan.com: قالب چپ‌چین است و نویسنده روی هر پاراگراف style="direction: rtl;" گذاشته؛ پاراگراف‌های تازه‌ی
+     * ما بی‌ویژگی بودند و چپ‌چین نمایش داده می‌شدند. فقط وقتی دست‌کم ۶۰٪ همان تگ‌ها یک ویژگی مشترک دارند.
+     */
+    public static function matchTagAttributes(array $changed, array $before): array
+    {
+        $html = implode("\n", array_column($before, 'content'));
+        $attributes = [];
+
+        foreach (['p', 'h2', 'h3', 'h4', 'li'] as $tag) {
+            preg_match_all('/<'.$tag.'(\s[^>]*)?>/i', $html, $m);
+            $all = array_map(fn ($a) => trim((string) $a), $m[1]);
+            $counts = array_count_values(array_filter($all, fn ($a) => $a !== ''));
+            arsort($counts);
+            $top = array_key_first($counts);
+
+            if ($top !== null && count($all) >= 3 && $counts[$top] / count($all) >= 0.6) {
+                $attributes[$tag] = $top;
+            }
+        }
+
+        if ($attributes === []) {
+            return $changed;
+        }
+
+        foreach ($changed as &$section) {
+            if (! isset($section['content']) || ! is_string($section['content'])) {
+                continue;
+            }
+            foreach ($attributes as $tag => $attribute) {
+                $section['content'] = (string) preg_replace('/<'.$tag.'>/i', '<'.$tag.' '.$attribute.'>', $section['content']);
+            }
+        }
+        unset($section);
+
+        return $changed;
+    }
+
+    protected function finalContent(array $before, array $changed): string
+    {
+        $replacements = collect($changed)->pluck('content', 'id')->all();
+
+        return PostHtml::join(array_map(fn (array $s) => $replacements[$s['id']] ?? $s['content'], $before));
     }
 
     /** نسخه‌ی قبلی دقیقاً همان‌طور که بود (متن و عنوان/توضیح گوگل) برمی‌گردد. */
@@ -200,7 +478,8 @@ class PastArticleRefreshService extends ArticleRefreshService
     {
         $before = (array) $refresh->before;
         $after = (array) $refresh->after;
-        $meta = array_intersect_key((array) ($before['meta'] ?? []), (array) ($after['meta'] ?? []));
+        $meta = array_intersect_key((array) ($before['meta'] ?? []), (array) ($after['meta'] ?? []))
+            + (empty($after['faq_schema']) ? [] : ['faq_schema' => (string) ($before['faq_schema'] ?? '')]);
 
         $this->push($refresh, (string) ($before['content'] ?? ''), $meta, (string) ($after['remote_modified'] ?? ''), ArticleRefresh::STATUS_REVERTED, ArticleRefresh::STATUS_APPLIED);
     }
@@ -225,8 +504,8 @@ class PastArticleRefreshService extends ArticleRefreshService
                 'status' => $failStatus,
                 'stage' => null,
                 'error' => $conflict
-                    ? 'این مقاله بعد از ساخت پیشنهاد در وردپرس ویرایش شده است. برای اینکه تغییرات شما پاک نشود، کاری انجام نشد.'
-                    : 'انتشار روی سایت ناموفق بود: '.Str::limit((string) ($result['message'] ?? 'Unknown error'), 400),
+                    ? 'This article was edited on the site after the proposal was made. Nothing was changed, so your edits are kept.'
+                    : 'Publishing to the site failed: '.Str::limit((string) ($result['message'] ?? 'Unknown error'), 400),
             ]);
 
             return;
@@ -240,6 +519,6 @@ class PastArticleRefreshService extends ArticleRefreshService
             'after' => array_merge((array) $refresh->after, ['remote_modified' => $modified]),
             'applied_at' => $successStatus === ArticleRefresh::STATUS_APPLIED ? now() : $refresh->applied_at,
         ]);
-        $post->update(['modified_at' => now()]);
+        $post->update(['modified_at' => now()] + (isset($meta['title']) ? ['title' => $meta['title']] : []));
     }
 }

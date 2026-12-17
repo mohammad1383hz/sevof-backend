@@ -171,7 +171,7 @@ class ProductArticleWriterService
 
         'guide' => 'Guide: practical, specific advice for choosing this kind of product, built on the brief buying_criteria. Connect each criterion to a concrete situation, and when natural tie it to the selected products by short name. Include at least one common mistake buyers make.',
 
-        'product' => 'Product section: write it like a shop advisor explaining one model to a friend. Cover, in an order that fits your opening move: what this model is (taken from the name), the kind of buyer or occasion it fits, where it sits among its neighbours (use PRICE POSITION in plain words: never a rank number and NEVER a price figure), and one honest limit or thing to check (from the data or from certain general knowledge about the product type; never an invented flaw). Do NOT write any price, amount or currency (تومان، ریال، دلار) and no number that works as a price anywhere in the section; the price is shown elsewhere on the page. No subheadings, no bullet list unless truly natural, at most one bold phrase. Not an ad.',
+        'product' => 'Product section: write it like a shop advisor explaining one model to a friend. Cover, in an order that fits your opening move: what this model is (taken from the name), the kind of buyer or occasion it fits, where it sits among its neighbours (use PRICE POSITION in plain words: never a rank number and NEVER a price figure), and one honest limit or thing to check (from the data or from certain general knowledge about the product type; never an invented flaw). Do NOT write any price, amount or currency (تومان، ریال، دلار) and no number that works as a price anywhere in the section; the price is shown elsewhere on the page. No subheadings, no bullet list unless truly natural, at most one bold phrase. Not an ad. Never call a product original or genuine (اصل، اورجینال، اصلی، OEM، ساخت کارخانه) unless its own name or data says so; a brand in the name may only mean it fits that machine, and a part the data calls Chinese or aftermarket stays that.',
 
         'faq' => 'FAQ: write each given subheading (question) exactly as an H3, immediately followed by its OWN direct answer of 2 to 4 complete sentences that starts with the answer itself. Every H3 MUST have an answer; never leave an answer empty, never merge two answers, never stop before the last question. Store-policy questions (warranty, shipping, returns, authenticity): never promise anything; give general safe guidance and tell the reader to check the product page or ask the store. If no subheadings are given, write 4 common buyer questions yourself.',
 
@@ -339,7 +339,7 @@ PROMPT;
         $categories = collect((array) $article->categories)->pluck('name')->filter()->implode('، ');
 
         $lines = $ranked
-            ->map(fn (SiteProduct $p, $i) => "{$p->id}|{$this->name($p)}|{$this->formatPrice($p)}|price order: ".$this->priceOrderLabel($i, $total))
+            ->map(fn (SiteProduct $p, $i) => "{$p->id}|{$this->name($p)}|{$this->formatPrice($p)}|price order: ".$this->priceOrderLabel($i, $total, $p))
             ->implode("\n");
 
         $priced = $ranked->filter(fn ($p) => $this->price($p) > 0)->values();
@@ -418,7 +418,7 @@ PROMPT;
         $angles = $this->angles($brief);
 
         $lines = $this->rankByPrice($products)
-            ->map(fn (SiteProduct $p, $i) => "{$p->id}|{$this->name($p)}|{$this->formatPrice($p)}|price order: ".$this->priceOrderLabel($i, $products->count()).'|'.($angles[$p->id] ?? ''))
+            ->map(fn (SiteProduct $p, $i) => "{$p->id}|{$this->name($p)}|{$this->formatPrice($p)}|price order: ".$this->priceOrderLabel($i, $products->count(), $p).'|'.($angles[$p->id] ?? ''))
             ->implode("\n");
 
         $briefLite = array_intersect_key($brief, array_flip(['audience', 'focus_keyword', 'search_intent', 'target_word_count', 'buying_criteria', 'reader_questions', 'price_story']));
@@ -1058,7 +1058,9 @@ PROMPT,
             $block = match ($type) {
                 'introduction' => "SELECTION: {$count} products from this store. Do NOT name any product or brand, no prices, no verdict.",
                 'faq' => "SELECTION: {$count} products from this store. Do not name or price any product.",
-                'comparison' => "PRODUCTS, cheapest first (names only, no prices):\n"
+                'comparison' => ($ranked->contains(fn (SiteProduct $p) => $this->price($p) > 0)
+                        ? "PRODUCTS, cheapest first (names only, no prices):\n"
+                        : "PRODUCTS (names only; this store lists no prices, so say nothing about price tiers, cheaper or pricier; compare by use, look and fit instead):\n")
                     .$ranked->map($short)->implode("\n")
                     ."\nA table with all products already sits above your text. Do not repeat it. Never write any price or amount.",
                 'guide' => "PRODUCTS (names only):\n".$ranked->map($short)->implode("\n")."\nNo prices, no links in this section.",

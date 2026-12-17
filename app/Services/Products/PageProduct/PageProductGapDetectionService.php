@@ -39,11 +39,12 @@ class PageProductGapDetectionService
             }
 
             $name = trim((string) ($attr['name'] ?? $attr['label'] ?? ''));
-            $value = $attr['options'] ?? $attr['value'] ?? '';
+            // Store API ووکامرس مقدار ویژگی‌های سراسری (pa_*) را فقط در terms[].name می‌دهد، نه options/value
+            $value = $attr['options'] ?? $attr['value'] ?? $attr['terms'] ?? '';
 
             if (is_array($value)) {
                 $value = implode('، ', array_filter(array_map(
-                    static fn ($v): string => is_scalar($v) ? trim((string) $v) : '',
+                    static fn ($v): string => is_scalar($v) ? trim((string) $v) : (is_array($v) && is_scalar($v['name'] ?? null) ? trim((string) $v['name']) : ''),
                     $value
                 )));
             }
@@ -76,12 +77,20 @@ class PageProductGapDetectionService
             'short_words' => $this->words($short),
             'description_words' => $this->words($description),
             'has_faq' => $this->hasFaq((string) $product->description),
+            // پرسش و پاسخ‌های فعلی صفحه، تا اصلاح شوند نه اینکه سوال کلی تازه کنارشان اضافه شود
+            'faq' => ProductContentSanitizer::existingFaq((string) $product->description),
             'category_link' => $categoryLink,
             'has_category_link' => $categoryLink !== null
                 && ProductContentSanitizer::hasLinkTo((string) $product->description, $categoryLink['url']),
             'tags' => $this->tags($raw),
             'images' => $this->images($raw, $product->images ?? null),
             'attributes' => $attributes,
+            // HTML خود فروشنده (بدون بلوک‌های یوتیکس) تا متن تازه با همان ساختار و قالب نوشته شود
+            'style_sample' => trim((string) preg_replace(
+                '#<!--sevof-desc-->.*?<!--/sevof-desc-->#su',
+                '',
+                ProductContentSanitizer::stripFaqBlock((string) $product->description)
+            )),
             'seller_text' => implode(' ', array_filter([
                 $product->name, $short, $description,
                 implode(' ', array_column($attributes, 'value')),
@@ -115,7 +124,7 @@ class PageProductGapDetectionService
         }
 
         // Shopify products have no free-form attributes to write back
-        if (! $shopify && $snapshot['attributes'] === []) {
+        if (! $shopify && $snapshot['attributes'] === [] && empty($snapshot['page_has_specs'])) {
             $missing[] = 'attributes';
         }
 
@@ -123,7 +132,7 @@ class PageProductGapDetectionService
             $missing[] = 'tags';
         }
 
-        if (! $snapshot['has_faq']) {
+        if ((! $snapshot['has_faq'] && empty($snapshot['page_has_faq'])) || $this->weakFaq($snapshot['faq'] ?? [])) {
             $missing[] = 'faq';
         }
 
@@ -132,15 +141,70 @@ class PageProductGapDetectionService
         }
 
         if (! $seoDone) {
-            $missing[] = 'seo_title';
-            $missing[] = 'meta_description';
+            // مقادیر فعلی افزونه‌ی سئوی سایت (Rank Math/Yoast/...) از پلاگین یوتیکس؛ اگر نیامد (پلاگین قدیمی) نامعلوم = ناقص
+            $seo = (array) ($snapshot['existing_seo'] ?? []);
 
-            if (! $shopify) {
+            if (trim((string) ($seo['meta_title'] ?? '')) === '') {
+                $missing[] = 'seo_title';
+            }
+
+            if (trim((string) ($seo['meta_description'] ?? '')) === '') {
+                $missing[] = 'meta_description';
+            }
+
+            // shortcut: the focus keyword is not visible on the public page; without the plugin it only counts
+            // as missing when the title or meta is missing too. Shopify has no focus keyword field.
+            $keywordMissing = ($seo['source'] ?? null) === 'page'
+                ? in_array('seo_title', $missing, true) || in_array('meta_description', $missing, true)
+                : trim((string) ($seo['focus_keyword'] ?? '')) === '';
+
+            if (! $shopify && $keywordMissing) {
                 $missing[] = 'focus_keyword';
             }
         }
 
         return $missing;
+    }
+
+    /**
+     * آنچه گوگل روی صفحه‌ی عمومی محصول می‌بیند؛ بدون نیاز به پلاگین (برای کاربر بدون پلاگین/رایگان).
+     *  - عنوان سئو: <title> که نام محصول را دارد (قالب پیش‌فرض Yoast/Rank Math هم قبول است).
+     *  - متا: <meta name="description"> با حداقل ۵۰ کاراکتر.
+     *  - مشخصات: تب additional_information / جدول ویژگی‌های ووکامرس (ویژگی‌های سفارشی در Store API نمی‌آیند).
+     *  - FAQ: اسکیمای FAQPage (متن صفحه نه، چون منوی «پرسش‌های متداول» فوتر خطا می‌سازد).
+     *
+     * @return array{seo:array{meta_title:string,meta_description:string,source:string},has_specs:bool,has_faq:bool}
+     */
+    public function pageSignals(string $html, string $productName): array
+    {
+        $decode = static fn (string $s): string => trim((string) preg_replace('/\s+/u', ' ', html_entity_decode($s, ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+
+        $title = preg_match('#<title[^>]*>(.*?)</title>#is', $html, $m) ? $decode(strip_tags($m[1])) : '';
+
+        // عنوانی که نام محصول را دارد (حتی قالب پیش‌فرض «نام - سایت») عنوان سئوی درستی است؛
+        // فقط عنوان خالی یا بی‌ربط به محصول (مثلاً فقط نام سایت) ناقص است. ۶۰٪ کلمات کافی است تا عنوان کوتاه‌شده‌ی دستی هم قبول شود.
+        $words = array_values(array_filter(array_map([self::class, 'norm'], preg_split('/\s+/u', $productName) ?: [])));
+        $normTitle = self::norm($title);
+        $hits = count(array_filter($words, static fn (string $w): bool => str_contains($normTitle, $w)));
+        $default = $title === '' || ($words !== [] && $hits / count($words) < 0.6);
+
+        $description = '';
+        foreach (['/<meta\s[^>]*name\s*=\s*["\']description["\'][^>]*content\s*=\s*"([^"]*)"/i', '/<meta\s[^>]*content\s*=\s*"([^"]*)"[^>]*name\s*=\s*["\']description["\']/i'] as $re) {
+            if (preg_match($re, $html, $m)) {
+                $description = $decode($m[1]);
+                break;
+            }
+        }
+
+        return [
+            'seo' => [
+                'meta_title' => $default ? '' : $title,
+                'meta_description' => mb_strlen($description) >= 50 ? $description : '',
+                'source' => 'page',
+            ],
+            'has_specs' => (bool) preg_match('/woocommerce-Tabs-panel--additional_information|woocommerce-product-attributes-item/', $html),
+            'has_faq' => (bool) preg_match('/"@type"\s*:\s*"FAQPage"/', $html),
+        ];
     }
 
     /**
@@ -263,6 +327,18 @@ class PageProductGapDetectionService
         return $out;
     }
 
+    /** FAQ هست ولی کم (کمتر از ۳ سوال) یا پاسخ‌هایش خیلی کوتاه و کلی است؛ همان‌ها اصلاح و کامل می‌شوند. */
+    private function weakFaq(array $faq): bool
+    {
+        if ($faq === []) {
+            return false;
+        }
+
+        $answerWords = array_map(fn ($row) => $this->words((string) ($row['answer'] ?? '')), $faq);
+
+        return count($faq) < 3 || array_sum($answerWords) / count($answerWords) < 8;
+    }
+
     private function hasFaq(string $html): bool
     {
         if ($html === '') {
@@ -281,7 +357,8 @@ class PageProductGapDetectionService
             }
         }
 
-        return false;
+        // همان الگویی که FAQ خود فروشنده را می‌خواند (shikkhaba.com: «سوال‌های رایج» دیده نمی‌شد و FAQ دوم ساخته شد)
+        return (bool) preg_match(ProductContentSanitizer::FAQ_HEADING_RE, $text);
     }
 
     /** نیم‌فاصله (ZWNJ) بخشی از کلمه حساب می‌شود. */

@@ -7,7 +7,7 @@
     $severity = ['high' => 'bg-rose-50 text-rose-700', 'medium' => 'bg-amber-50 text-amber-700'];
     $statusLabel = ['queued' => 'در صف', 'generating' => 'در حال نوشتن', 'ready' => 'آماده‌ی تأیید', 'applying' => 'در حال انتشار', 'applied' => 'منتشر شد', 'reverted' => 'برگردانده شد', 'discarded' => 'کنار گذاشته شد', 'failed' => 'ناموفق'];
     $reasonLabel = ['near_first_page' => 'نزدیک صفحه‌ی اول', 'declining' => 'افت کلیک', 'low_ctr' => 'رتبه‌ی خوب، کلیک کم', 'manual' => 'درخواست کاربر'];
-    $kindLabel = ['youtix' => 'یوتیکس', 'product' => 'محصول', 'post' => 'پست سایت'];
+    $kindLabel = ['sevof' => 'یوتیکس', 'product' => 'محصول', 'post' => 'پست سایت'];
     $filters = \App\Http\Controllers\Admin\AdminContentAuditController::FILTERS;
 @endphp
 

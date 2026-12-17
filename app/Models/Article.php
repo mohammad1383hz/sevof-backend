@@ -42,6 +42,9 @@ class Article extends Model
         'id',
     ];
 
+    /** نسبت‌های مجاز تصویر شاخص؛ اولی پیش‌فرض است. */
+    public const COVER_ASPECT_RATIOS = ['1:1', '16:9'];
+
     protected $casts = [
         'brief' => 'array',
             'image_style' => ImageStyle::class,
@@ -56,6 +59,17 @@ class Article extends Model
         'faq_schema' => 'array',
         'completed_at' => 'datetime',
     ];
+
+    protected static function booted(): void
+    {
+        // مقاله‌ی تازه روی سایت: چند دقیقه بعد (تا صفحه واقعاً در دسترس باشد) از پست‌های قدیمی مرتبط به آن لینک داده می‌شود.
+        // all publishers (WordPress, Shopify) و انتشار پیش‌نویس در آینده از همین تغییر وضعیت رد می‌شوند.
+        static::updated(function (Article $article) {
+            if ($article->wasChanged('publish_status') && $article->publish_status === 'published') {
+                \App\Jobs\AddInboundLinksJob::dispatch($article->id)->delay(now()->addMinutes(10))->onConnection('redis-background');
+            }
+        });
+    }
 
     public function markPausedForCredit(?string $message = null): void
     {

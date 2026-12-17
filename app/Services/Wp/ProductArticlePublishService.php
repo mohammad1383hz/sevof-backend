@@ -110,6 +110,13 @@ class ProductArticlePublishService extends ArticlePublishService
             return $this->failProductArticle($article, self::ACTION_UPDATE, $e->getMessage());
         }
 
+        // مثل مقاله‌های معمولی: اگر کاربر پست را در پیشخوان وردپرس منتشر کرده باشد،
+        // فرستادن دوباره‌ی draft آن را به پیش‌نویس برمی‌گرداند. نبودِ post_status یعنی
+        // وضعیت فعلی وردپرس دست نخورد.
+        if ($postStatus === 'draft') {
+            unset($payload['post_status']);
+        }
+
         $path = rtrim(config('wordpress_agent.plugin_routes.articles'), '/') . '/' . $article->wp_post_id;
         $signingPath = rtrim(config('wordpress_agent.signing_paths.articles'), '/') . '/' . $article->wp_post_id;
 
@@ -137,12 +144,14 @@ class ProductArticlePublishService extends ArticlePublishService
         if ($result['ok']) {
             $body = is_array($result['body'] ?? null) ? $result['body'] : [];
 
+            $published = ($body['status'] ?? $postStatus) === 'publish';
+
             $article->update([
                 'wp_sync_status' => 'synced',
-                'publish_status' => $postStatus === 'publish' ? 'published' : 'draft',
+                'publish_status' => $published ? 'published' : 'draft',
                 'wp_permalink' => $body['permalink'] ?? $article->wp_permalink,
                 'publish_error' => null,
-                'published_at' => $postStatus === 'publish' ? ($article->published_at ?? now()) : null,
+                'published_at' => $published ? ($article->published_at ?? now()) : null,
                 'last_synced_at' => now(),
             ]);
         } else {
@@ -681,11 +690,12 @@ class ProductArticlePublishService extends ArticlePublishService
             }
 
             $label = trim((string) ($attr['name'] ?? $attr['label'] ?? ''));
-            $value = $attr['options'] ?? $attr['value'] ?? '';
+            // Store API: مقدار ویژگی سراسری (pa_*) فقط در terms[].name است
+            $value = $attr['options'] ?? $attr['value'] ?? $attr['terms'] ?? '';
 
             if (is_array($value)) {
                 $value = implode('، ', array_filter(array_map(
-                    static fn ($v): string => is_scalar($v) ? trim((string) $v) : '',
+                    static fn ($v): string => is_scalar($v) ? trim((string) $v) : (is_array($v) && is_scalar($v['name'] ?? null) ? trim((string) $v['name']) : ''),
                     $value
                 )));
             }
@@ -1129,11 +1139,11 @@ class ProductArticlePublishService extends ArticlePublishService
             foreach ($rawSpecs as $key => $spec) {
                 if (is_array($spec)) {
                     $label = $str($spec['label'] ?? $spec['name'] ?? '', 120);
-                    $rawValue = $spec['value'] ?? $spec['options'] ?? '';
+                    $rawValue = $spec['value'] ?? $spec['options'] ?? $spec['terms'] ?? '';
 
                     if (is_array($rawValue)) {
                         $rawValue = implode('، ', array_filter(array_map(
-                            static fn ($v): string => is_scalar($v) ? trim((string) $v) : '',
+                            static fn ($v): string => is_scalar($v) ? trim((string) $v) : (is_array($v) && is_scalar($v['name'] ?? null) ? trim((string) $v['name']) : ''),
                             $rawValue
                         )));
                     }

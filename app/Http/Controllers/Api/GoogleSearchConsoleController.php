@@ -92,8 +92,9 @@ class GoogleSearchConsoleController extends Controller
         $property = $service->assignProperty($request->user(), $site, $validated['property_url']);
 
         // بلافاصله بعد از انتخاب، داده گرفته می‌شود تا کاربر منتظر دکمه‌ی دستی نماند
+        // صف interactive: worker جدای کاربران با زمان کافی (سایت بزرگ چند درخواست ۴۵ ثانیه‌ای دارد)
         $property->update(['sync_status' => 'queued', 'last_sync_error' => null]);
-        SyncSearchConsoleDataJob::dispatch($property->id);
+        SyncSearchConsoleDataJob::dispatch($property->id)->onConnection('redis-background')->onQueue('interactive');
 
         return response()->json([
             'property' => $this->propertyPayload($property),
@@ -113,7 +114,7 @@ class GoogleSearchConsoleController extends Controller
             'sync_status' => 'queued',
             'last_sync_error' => null,
         ]);
-        SyncSearchConsoleDataJob::dispatch($property->id);
+        SyncSearchConsoleDataJob::dispatch($property->id)->onConnection('redis-background')->onQueue('interactive');
 
         return response()->json([
             'message' => 'Search Console data sync started.',

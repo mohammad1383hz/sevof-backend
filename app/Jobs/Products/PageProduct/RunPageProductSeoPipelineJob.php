@@ -16,14 +16,19 @@ class RunPageProductSeoPipelineJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    // تا ۱۰۰ محصول پشت‌سرهم (دسته‌بندی + جست‌وجو + تولید) پردازش می‌شود؛ ۹۰۰ ثانیه کم بود.
-    public int $timeout = 3600;
+    // حداکثر محصول در هر job؛ timeout باید زیر retry_after اتصال redis-background (۹۶۰) بماند،
+    // وگرنه job هم‌زمان دوباره اجرا می‌شد و failed() محصولاتِ در حال پردازش را «ناموفق» می‌کرد
+    public const CHUNK = 10;
+
+    public int $timeout = 900;
     public int $tries = 1;
     public bool $failOnTimeout = true;
 
     /** @param list<int> $optimizationIds */
     public function __construct(public array $optimizationIds)
     {
+        $this->onConnection('redis-background');
+        $this->onQueue('products');
     }
 
     public function handle(PageProductSeoPipelineService $service): void

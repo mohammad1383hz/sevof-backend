@@ -7,6 +7,7 @@ use App\Models\EntityKeyword;
 use App\Models\Site;
 use App\Models\User;
 use App\Services\JustSerpApiClient;
+use App\Services\Research\EntityKeywordSuggestionService;
 use App\Support\ContentLanguage;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -30,6 +31,8 @@ class ContentResearchService
     private const DATA_SOURCE = 'gsc_justserp';
     private const DATA_SOURCE_ENTITY = 'assistant_justserp';
     private const DATA_SOURCE_SITE_KEYWORDS = 'assistant_site_keywords';
+    private const MAX_CLUSTERS = 12;
+    private const STOP_WORDS = ['از', 'به', 'در', 'برای', 'با', 'و', 'یا', 'که', 'را', 'یک'];
 
     public function run(ContentResearchSession $session): void
     {
@@ -40,11 +43,20 @@ class ContentResearchService
             throw new RuntimeException('The site analysis isn\'t ready yet. Try again in a minute or two.');
         }
 
-        $context = $this->buildContext($site, $session->prompt);
-
         if ($session->type !== self::TYPE_KEYWORD_CLUSTERS) {
             throw new RuntimeException('This service only builds keyword clusters.');
         }
+
+        // بدون GSC، خوشه‌ها از EntityKeyword ساخته می‌شوند؛ دسته‌بندی‌ای که هنوز کلمه‌ی کلیدی ندارد اینجا پر می‌شود.
+        if ($this->searchConsoleQueries($site)->isEmpty()) {
+            try {
+                app(EntityKeywordSuggestionService::class)->fillMissing($site);
+            } catch (\Throwable $exception) {
+                report($exception); // با کلمات موجود ادامه می‌دهیم
+            }
+        }
+
+        $context = $this->buildContext($site, $session->prompt);
 
         $this->storeKeywordClusters($session, $site, $this->generateKeywordClusters($site, $context));
 
@@ -59,11 +71,11 @@ class ContentResearchService
     protected function buildContext(Site $site, ?string $prompt): string
     {
         $entity = $site->entity;
-        $keywords = EntityKeyword::query()
+        $keywords = $this->interleave(EntityKeyword::query()
             ->where('site_id', $site->id)
             ->orderByDesc('total_relevance')
-            ->limit(15)
-            ->get(['entity_scope', 'entity_name', 'base_keyword', 'total_relevance', 'source_variants'])
+            ->get(['entity_scope', 'entity_name', 'base_keyword', 'total_relevance', 'source_variants']), fn (EntityKeyword $keyword) => $keyword->entity_name)
+            ->take(24)
             ->map(fn (EntityKeyword $keyword) => [
                 'scope' => $keyword->entity_scope,
                 'entity' => $keyword->entity_name,
@@ -84,6 +96,7 @@ class ContentResearchService
             'Primary Entity: '.json_encode($entity->primary_entity, JSON_UNESCAPED_UNICODE),
             'Core Entities: '.json_encode($entity->core_entities, JSON_UNESCAPED_UNICODE),
             'Keyword seeds from this site: '.json_encode($keywords, JSON_UNESCAPED_UNICODE),
+            'Existing clusters (do not repeat these primary keywords; find new ones): '.json_encode(DB::table('keyword_clusters')->where('site_id', $site->id)->pluck('primary_keyword')->all(), JSON_UNESCAPED_UNICODE),
             'Observed query signals (Google Search Console when connected, otherwise stored site keyword signals): '.json_encode($searchConsoleQueries, JSON_UNESCAPED_UNICODE),
             'User request: '.($prompt ?: 'تحقیق بر اساس داده‌های موجود سایت و نتایج Google'),
         ]);
@@ -105,19 +118,32 @@ class ContentResearchService
         $groups = $queries
             ->groupBy(fn (object $row) => $this->clusterKey((string) $row->query))
             ->sortByDesc(fn (Collection $rows) => $rows->sum('impressions'))
-            ->take(8);
+            ->map(fn (Collection $rows, $name) => ['name' => (string) $name, 'rows' => $rows])
+            ->values();
+
+        // نوبتی بین دسته‌بندی‌ها، تا پرایمپرشن‌ترین دسته همه‌ی خوشه‌ها را نگیرد
+        $entityNames = collect(app(EntitySelectionService::class)->entitiesForSite($site))->pluck('name');
+        $groups = $this->interleave($groups, fn (array $group) => $this->closestEntity($group['name'], $entityNames))
+            ->take(self::MAX_CLUSTERS);
 
         $serp = JustSerpApiClient::fromConfig();
         $clusters = [];
 
-        foreach ($groups as $name => $rows) {
+        foreach ($groups as ['name' => $name, 'rows' => $rows]) {
             $rows = collect($rows)->sortByDesc('impressions')->values();
             $primary = $rows->first();
             if (! $primary) {
                 continue;
             }
 
-            $serpRows = $serp->search((string) $primary->query, $this->serpOptions($site));
+            // SERP only counts competitors; if it fails, build the clusters from GSC anyway and stop hitting a dead SERP for the rest
+            try {
+                $serpRows = $serp ? $serp->search((string) $primary->query, $this->serpOptions($site)) : [];
+            } catch (\Throwable $exception) {
+                report($exception);
+                $serp = null;
+                $serpRows = [];
+            }
             $competitorCount = collect($serpRows)
                 ->map(fn (array $result) => $this->hostname($result['link']))
                 ->filter()
@@ -207,7 +233,7 @@ class ContentResearchService
             'messages' => [
                 [
                     'role' => 'system',
-                    'content' => ContentLanguage::localize('شما متخصص سئو هستید. وقتی Google Search Console متصل نیست، از Entityها، keyword seedهای ذخیره‌شده و شواهد SERP داده‌شده، چند خوشه keyword مفید تولید کن. Volume و difficulty را فقط به‌عنوان برآورد دستیار بده، نه داده قطعی Google. عددها باید محافظه‌کارانه و بین 0 تا 1000000 برای volume و 0 تا 100 برای difficulty باشند. keyword جدید فقط وقتی مجاز است که با موضوع سایت و seedها مرتبط باشد. فقط JSON مطابق schema برگردان.', ContentLanguage::forSite($site)),
+                    'content' => ContentLanguage::localize('شما متخصص سئو هستید. وقتی Google Search Console متصل نیست، از Entityها، keyword seedهای ذخیره‌شده و شواهد SERP داده‌شده، تا '.self::MAX_CLUSTERS.' خوشه keyword مفید تولید کن. خوشه‌ها باید همه‌ی Entityها/دسته‌بندی‌های مختلف سایت را پوشش دهند (Primary و همه‌ی Coreها)، نه فقط یکی؛ برای هر Entity حداکثر ۲ خوشه. primary_keyword خوشه‌های موجود را تکرار نکن. Volume و difficulty را فقط به‌عنوان برآورد دستیار بده، نه داده قطعی Google. عددها باید محافظه‌کارانه و بین 0 تا 1000000 برای volume و 0 تا 100 برای difficulty باشند. keyword جدید فقط وقتی مجاز است که با موضوع سایت و seedها مرتبط باشد. فقط JSON مطابق schema برگردان.', ContentLanguage::forSite($site)),
                 ],
                 [
                     'role' => 'user',
@@ -299,7 +325,7 @@ class ContentResearchService
             throw new RuntimeException('The AI did not produce a valid cluster.');
         }
 
-        return array_slice($result, 0, 8);
+        return array_slice($result, 0, self::MAX_CLUSTERS);
     }
 
     protected function serpOptions(Site $site): array
@@ -394,17 +420,19 @@ class ContentResearchService
             ->where('site_id', $site->id)
             ->orderByDesc('impressions')
             ->orderByDesc('clicks')
-            ->limit(100)
+            ->limit(500) // بیشتر از ۱۰۰ تا دسته‌های کم‌ایمپرشن هم دیده شوند
             ->get();
     }
 
     protected function entityKeywordQueries(Site $site): Collection
     {
-        return EntityKeyword::query()
+        $keywords = EntityKeyword::query()
             ->where('site_id', $site->id)
             ->orderByDesc('total_relevance')
-            ->limit(100)
-            ->get(['base_keyword', 'total_relevance'])
+            ->get(['entity_name', 'base_keyword', 'total_relevance']);
+
+        return $this->interleave($keywords, fn (EntityKeyword $keyword) => $keyword->entity_name)
+            ->take(100)
             ->map(fn (EntityKeyword $keyword) => (object) [
                 'query' => $keyword->base_keyword,
                 'clicks' => 0,
@@ -495,11 +523,43 @@ class ContentResearchService
 
     protected function clusterKey(string $query): string
     {
-        $tokens = preg_split('/\s+/u', trim(mb_strtolower($query)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        $stopWords = ['از', 'به', 'در', 'برای', 'با', 'و', 'یا', 'که', 'را', 'یک'];
-        $tokens = array_values(array_filter($tokens, fn (string $token) => ! in_array($token, $stopWords, true)));
+        return implode(' ', array_slice($this->tokens($query), 0, 3)) ?: trim($query);
+    }
 
-        return implode(' ', array_slice($tokens, 0, 3)) ?: trim($query);
+    protected function tokens(string $text): array
+    {
+        $tokens = preg_split('/\s+/u', trim(mb_strtolower($text)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        return array_values(array_filter($tokens, fn (string $token) => ! in_array($token, self::STOP_WORDS, true)));
+    }
+
+    /** Entityای که بیشترین کلمه‌ی مشترک را با عبارت دارد؛ اگر هیچ‌کدام، خود عبارت یک گروه جداست. */
+    protected function closestEntity(string $query, Collection $entityNames): string
+    {
+        $queryTokens = $this->tokens($query);
+        $best = $entityNames
+            ->map(fn (string $name) => ['name' => $name, 'score' => count(array_intersect($this->tokens($name), $queryTokens))])
+            ->sortByDesc('score')
+            ->first();
+
+        return ($best['score'] ?? 0) > 0 ? $best['name'] : $query;
+    }
+
+    /** از هر گروه به نوبت یکی برمی‌دارد تا یک دسته‌ی پرحجم همه‌ی جاها را پر نکند؛ ترتیب داخل هر گروه حفظ می‌شود. */
+    protected function interleave(Collection $items, callable $groupOf): Collection
+    {
+        $buckets = $items->groupBy($groupOf)->map(fn (Collection $bucket) => $bucket->values())->values();
+        $out = collect();
+
+        for ($i = 0, $max = (int) $buckets->max(fn (Collection $bucket) => $bucket->count()); $i < $max; $i++) {
+            foreach ($buckets as $bucket) {
+                if ($bucket->has($i)) {
+                    $out->push($bucket[$i]);
+                }
+            }
+        }
+
+        return $out;
     }
 
     protected function hostname(string $url): string
@@ -545,7 +605,8 @@ class ContentResearchService
         $current = (int) $rows->sum('impressions');
         $previous = (int) $rows->sum('previous_impressions');
 
-        return $previous > 0 ? (int) round((($current - $previous) / $previous) * 100) : null;
+        // ستون smallint (حداکثر ۳۲۷۶۷)
+        return $previous > 0 ? min(32767, (int) round((($current - $previous) / $previous) * 100)) : null;
     }
 
     protected function trendDirection(Collection $rows): string

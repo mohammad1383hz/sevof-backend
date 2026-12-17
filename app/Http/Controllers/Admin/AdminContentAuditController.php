@@ -160,8 +160,9 @@ class AdminContentAuditController extends Controller
         $metrics = $insights->pageMetrics($site);
         $refreshes = ArticleRefresh::where('site_id', $site->id)
             ->where('source', ArticleRefresh::SOURCE_WP_POST)
-            ->latest('id')
             ->get(['id', 'wordpress_article_id', 'status', 'reason', 'trigger', 'summary', 'after', 'credit_used', 'error', 'created_at', 'applied_at'])
+            // مرتب‌سازی در PHP: ORDER BY روی ردیف‌های حجیم (after) «Out of sort memory» می‌داد
+            ->sortByDesc('id')
             ->groupBy('wordpress_article_id');
 
         return WordpressArticle::where('site_id', $site->id)

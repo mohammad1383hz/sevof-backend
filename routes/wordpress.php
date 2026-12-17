@@ -3,6 +3,7 @@
 use App\Http\Controllers\Wp\Agent\AgentArticleController;
 use App\Http\Controllers\Wp\Agent\AgentAuthController;
 use App\Http\Controllers\Wp\Agent\AgentDashboardController;
+use App\Http\Controllers\Wp\Agent\AgentKeywordController;
 use App\Http\Controllers\Wp\ArticlePublishController;
 use App\Http\Controllers\Wp\ProductArticleWordPressController;
 use App\Http\Controllers\Wp\WordPressConnectionController;
@@ -67,6 +68,9 @@ Route::prefix('agent')->middleware(['agent.signature'])->group(function () {
 
     Route::get('dashboard', [AgentDashboardController::class, 'index']);
     Route::get('keywords', [AgentDashboardController::class, 'keywords']);
+    Route::get('manual-keywords', [AgentKeywordController::class, 'index']);
+    Route::post('manual-keywords', [AgentKeywordController::class, 'store']);
+    Route::delete('manual-keywords/{keyword}', [AgentKeywordController::class, 'destroy'])->whereNumber('keyword');
     Route::get('entities', [AgentDashboardController::class, 'entities']);
 Route::get('subscription', [AgentDashboardController::class, 'subscription']);
     Route::get('product-articles', [AgentDashboardController::class, 'productArticles']);

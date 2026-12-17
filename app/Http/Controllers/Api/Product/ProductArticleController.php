@@ -714,7 +714,8 @@ class ProductArticleController extends Controller
                         continue;
                     }
                     $label = $a['name'] ?? $a['label'] ?? $a['key'] ?? null;
-                    $value = $a['options'] ?? $a['value'] ?? $a['values'] ?? null;
+                    // Store API: مقدار ویژگی سراسری (pa_*) فقط در terms[].name است
+                    $value = $a['options'] ?? $a['value'] ?? $a['values'] ?? $a['terms'] ?? null;
                 } else {
                     $label = is_string($k) ? $k : null;
                     $value = $a;

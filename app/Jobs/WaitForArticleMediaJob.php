@@ -39,7 +39,8 @@ class WaitForArticleMediaJob implements ShouldQueue
             return;
         }
 
-        $imageBusy = in_array($article->image_status, [Article::IMAGE_STATUS_PENDING, Article::IMAGE_STATUS_GENERATING], true);
+        // image_count = 0: هیچ جاب تصویری دیسپچ نمی‌شود و image_status فقط به‌خاطر دیفالت ستون pending مانده
+        $imageBusy = (int) $article->image_count > 0 && in_array($article->image_status, [Article::IMAGE_STATUS_PENDING, Article::IMAGE_STATUS_GENERATING], true);
         $bannerBusy = in_array($article->banner_status, [Article::BANNER_STATUS_PENDING, Article::BANNER_STATUS_GENERATING], true);
 
         // همه چیز آماده (یا صریحاً failed) است: زنجیره ادامه پیدا می‌کند و Finalize اجرا می‌شود.

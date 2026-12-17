@@ -21,7 +21,7 @@ class CloudflareImageService
     /**
      * @param  string|null  $fileName  نام سئو-فرندلی بدون پسوند (مثل coffee-maker-guide)
      */
-    public function generate(string $prompt, array $excludedCreditIds = [], ?string $fileName = null): array
+    public function generate(string $prompt, array $excludedCreditIds = [], ?string $fileName = null, string $aspectRatio = '16:9'): array
     {
         $credit = $this->getActiveCredit($excludedCreditIds);
 
@@ -46,8 +46,8 @@ class CloudflareImageService
                 ->post($url, [
                     ['name' => 'prompt', 'contents' => $prompt],
                     ['name' => 'steps', 'contents' => '25'],
-                    ['name' => 'width', 'contents' => '1280'],
-                    ['name' => 'height', 'contents' => '720'],
+                    ['name' => 'width', 'contents' => $aspectRatio === '1:1' ? '1024' : '1280'],
+                    ['name' => 'height', 'contents' => $aspectRatio === '1:1' ? '1024' : '720'],
                 ]);
 
             Log::info('Cloudflare Response', [
@@ -66,7 +66,7 @@ class CloudflareImageService
 
                     $credit->update(['status' => 'inactive']);
 
-                    return $this->generate($prompt, [...$excludedCreditIds, $credit->id], $fileName);
+                    return $this->generate($prompt, [...$excludedCreditIds, $credit->id], $fileName, $aspectRatio);
                 }
 
                 Log::error('Cloudflare Request Failed', [

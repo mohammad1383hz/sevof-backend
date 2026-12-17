@@ -22,16 +22,16 @@ class KieAiClient
 
     protected const POLL_INTERVAL = 3;
 
-    public function generate(string $apiKey, string $prompt, int $timeoutSeconds): string
+    public function generate(string $apiKey, string $prompt, int $timeoutSeconds, string $aspectRatio = '16:9'): string
     {
         $deadline = microtime(true) + max(5, $timeoutSeconds);
 
-        $taskId = $this->createTask($apiKey, $prompt, $deadline);
+        $taskId = $this->createTask($apiKey, $prompt, $deadline, $aspectRatio);
 
         return $this->waitForResult($apiKey, $taskId, $deadline);
     }
 
-    protected function createTask(string $apiKey, string $prompt, float $deadline): string
+    protected function createTask(string $apiKey, string $prompt, float $deadline, string $aspectRatio): string
     {
         $response = Http::withToken($apiKey)
             ->timeout($this->secondsLeft($deadline, 20))
@@ -39,7 +39,7 @@ class KieAiClient
                 'model' => self::MODEL,
                 'input' => [
                     'prompt' => $prompt,
-                    'aspect_ratio' => '16:9',
+                    'aspect_ratio' => $aspectRatio,
                     'resolution' => '1K',
                 ],
             ]);

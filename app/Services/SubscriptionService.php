@@ -195,6 +195,15 @@ class SubscriptionService
             ->first();
     }
 
+    /** جمع اعتبار همه‌ی پلن‌های در صف (کاربر می‌تواند چند پلن در صف داشته باشد) */
+    public function queuedCreditTotal(User $user): float
+    {
+        return Subscription::where('user_id', $user->id)
+            ->where('status', Subscription::STATUS_QUEUED)
+            ->get()
+            ->sum(fn (Subscription $s) => $s->creditLimit());
+    }
+
     public function hasQueuedSubscription(User $user): bool
     {
         return $this->getQueuedSubscription($user) !== null;
@@ -444,7 +453,7 @@ class SubscriptionService
                 'has_used_free_plan' => $this->hasEverHadFreePlan($user),
                 'has_queued_subscription' => $queued !== null,
                 'queued_plan_name' => $queued?->plan?->name,
-                'queued_plan_credit' => $queued?->creditLimit(),
+                'queued_plan_credit' => $queued ? $this->queuedCreditTotal($user) : null,
                 'queued_period_months' => $queued?->period_months,
             ];
         }
@@ -467,7 +476,7 @@ class SubscriptionService
             'has_used_free_plan' => $this->hasEverHadFreePlan($user),
             'has_queued_subscription' => $queued !== null,
             'queued_plan_name' => $queued?->plan?->name,
-            'queued_plan_credit' => $queued?->creditLimit(),
+            'queued_plan_credit' => $queued ? $this->queuedCreditTotal($user) : null,
             'queued_period_months' => $queued?->period_months,
             'starts_at' => $subscription->starts_at?->toIso8601String(),
             'ends_at' => $subscription->ends_at?->toIso8601String(),

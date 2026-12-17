@@ -12,8 +12,8 @@ use Illuminate\Support\Facades\Log;
 /**
  * آپدیت روزانه‌ی محصولات. قواعد:
  *  - هیچ محصولی هرگز حذف نمی‌شود (ممکن است برایش محتوا ساخته شده باشد)؛ ناموجود فقط stock_status=outofstock می‌شود.
- *  - محصول جدید اضافه می‌شود؛ قیمت و موجودی محصولات قبلی آپدیت می‌شود.
- *  - فیلدهای دیگر (نام، توضیحات، دسته، تصاویر) برای محصولات موجود دست نمی‌خورد.
+ *  - محصول جدید اضافه می‌شود؛ قیمت، موجودی و نام محصولات قبلی آپدیت می‌شود.
+ *  - فیلدهای دیگر (توضیحات، دسته، تصاویر) برای محصولات موجود دست نمی‌خورد.
  *  - فقط ردیف‌هایی که واقعاً تغییر کرده‌اند نوشته می‌شوند.
  *  - اگر پاسخ سایت مطمئن نبود (خطا، timeout، صفحه‌ی ناقص) هیچ تغییری روی آن محصول اعمال نمی‌شود.
  */
@@ -29,9 +29,15 @@ class SiteProductRefreshService extends SiteProductService
 
     public function refresh(Site $site): array
     {
+        $this->resetHttp($site);
         $this->lastmods = [];
 
         $t = microtime(true);
+
+        // Shopify: the Admin API is cheap and exact, so a full sync replaces the daily crawl
+        if ($site->shopifyConnection?->isConnected()) {
+            return ['mode' => 'shopify'] + parent::sync($site);
+        }
 
         // هنوز هیچ‌وقت sync نشده → sync کامل اولیه
         if (! $site->products_synced_at) {
@@ -72,12 +78,12 @@ class SiteProductRefreshService extends SiteProductService
     protected function refreshWoocommerce(Site $site, Response $productsFirst, ?Response $categoriesFirst): array
     {
         $base = rtrim($site->url, '/').'/wp-json/wc/store/v1/products';
-        $listQuery = ['stock_status' => ['instock'], 'orderby' => 'date', 'order' => 'desc', 'per_page' => self::PER_PAGE];
+        $listQuery = ['stock_status' => ['instock', 'onbackorder'], 'orderby' => 'date', 'order' => 'desc', 'per_page' => self::PER_PAGE];
 
         $known = SiteProduct::where('site_id', $site->id)
             ->where('source', 'woocommerce')
             ->toBase()
-            ->get(['id', 'slug', 'external_id', 'price', 'regular_price', 'sale_price', 'stock_status'])
+            ->get(['id', 'slug', 'external_id', 'name', 'price', 'regular_price', 'sale_price', 'stock_status'])
             ->keyBy('external_id');
 
         // ۱) جدیدترین‌های موجود: محصول جدید + قیمت تازه‌ی محصولات اخیر (بدون درخواست اضافه)
@@ -202,7 +208,10 @@ class SiteProductRefreshService extends SiteProductService
                 $prices = $item['prices'] ?? [];
                 $divisor = 10 ** (int) ($prices['currency_minor_unit'] ?? 2);
 
+                $name = $this->decode($item['name'] ?? '');
+
                 $changed = $status !== $row->stock_status
+                    || ($name !== '' && $name !== (string) $row->name)
                     || $this->priceChanged($row->price, $this->minorToPrice($prices['price'] ?? null, $divisor))
                     || $this->priceChanged($row->regular_price, $this->minorToPrice($prices['regular_price'] ?? null, $divisor))
                     || $this->priceChanged($row->sale_price, $this->minorToPrice($prices['sale_price'] ?? null, $divisor));
@@ -228,8 +237,8 @@ class SiteProductRefreshService extends SiteProductService
             }
         }
 
-        // فقط ستون‌های قیمت/موجودی؛ محتوای ساخته‌شده دست نمی‌خورد
-        $updateColumns = ['price', 'regular_price', 'sale_price', 'currency', 'stock_status', 'updated_at'];
+        // قیمت/موجودی و نام محصول (نامی که در سایت عوض شده باید در فهرست یوتیکس هم عوض شود)؛ متن ساخته‌شده دست نمی‌خورد
+        $updateColumns = ['name', 'price', 'regular_price', 'sale_price', 'currency', 'stock_status', 'updated_at'];
 
         foreach (array_chunk($updates, self::UPSERT_CHUNK) as $chunk) {
             SiteProduct::upsert($chunk, ['site_id', 'slug'], $updateColumns);
@@ -298,7 +307,7 @@ class SiteProductRefreshService extends SiteProductService
         $known = SiteProduct::where('site_id', $site->id)
             ->where('source', 'crawled')
             ->toBase()
-            ->get(['id', 'slug', 'url', 'price', 'currency', 'stock_status'])
+            ->get(['id', 'slug', 'url', 'name', 'price', 'currency', 'stock_status'])
             ->keyBy('slug');
 
         [$urls] = $this->collectCandidateUrls($site); // سایت‌مپ‌ها، جدیدترین اول
@@ -404,6 +413,11 @@ class SiteProductRefreshService extends SiteProductService
 
                     if ($price !== null && $this->priceChanged($row->price, $price)) {
                         $changes['price'] = $price;
+                    }
+
+                    // نام عوض‌شده در سایت باید در فهرست یوتیکس هم عوض شود
+                    if ($name !== null && $name !== '' && $name !== (string) $row->name) {
+                        $changes['name'] = $name;
                     }
 
                     if ($currency !== null && $currency !== $row->currency) {

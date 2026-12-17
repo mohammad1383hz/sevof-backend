@@ -10,8 +10,16 @@ class AgentSetting extends Model
 {
     protected $guarded = ['id'];
 
+    // firstOrCreate مقدار پیش‌فرض ستون را در مدل تازه نمی‌آورد؛ بدون این، پنل Mini نشان می‌داد و همان را ذخیره می‌کرد
+    protected $attributes = ['content_model' => 'sevof-2-pro'];
+
+    /** سقف طول دستورالعمل اختصاصی آپدیت مقاله‌ها (کنترل طول پرامپت). */
+    public const REFRESH_INSTRUCTIONS_MAX = 3000;
+
 protected $casts = [
     'agent_enabled' => 'boolean',
+    'refresh_show_updated_date' => 'boolean',
+    'image_product_reference' => 'boolean',
     'refresh_enabled' => 'boolean',
     'last_refresh_run_at' => 'datetime',
     'ideas_enabled' => 'boolean',
@@ -26,6 +34,7 @@ protected $casts = [
     'image_model' => 'string',
     'images_per_article' => 'integer',
     'image_user_prompt' => 'string',   // ← جدید
+    'require_idea_approval' => 'boolean',
     'last_ideas_run_at' => 'datetime',
     'next_ideas_run_at' => 'datetime',
     'last_articles_run_at' => 'datetime',

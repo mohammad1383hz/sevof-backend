@@ -15,6 +15,12 @@ return new class extends Migration
             // چند مقاله وصل بشه؛ ارتباط با مقاله‌ها از این به بعد از طریق
             // جدول واسط article_banner انجام می‌شه.
             $table->dropForeign(['article_id']);
+
+            // SQLite (tests) cannot drop a column that still has its unique index
+            if (Schema::getConnection()->getDriverName() === 'sqlite') {
+                $table->dropUnique(['article_id']);
+            }
+
             $table->dropColumn('article_id');
         });
     }

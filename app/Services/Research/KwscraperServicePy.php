@@ -72,7 +72,7 @@ class KwscraperServicePy
 
             if (! $process->isSuccessful()) {
                 throw new RuntimeException(
-                    "Kwscraper process failed (exit={$process->getExitCode()}): " . $process->getErrorOutput()
+                    "Kwscraper process failed (exit={$process->getExitCode()}): " . trim($process->getErrorOutput() . ' ' . $process->getOutput())
                 );
             }
 
@@ -142,7 +142,7 @@ class KwscraperServicePy
 
             if (! $process->isSuccessful()) {
                 throw new RuntimeException(
-                    "Kwscraper batch process failed (exit={$process->getExitCode()}): " . $process->getErrorOutput()
+                    "Kwscraper batch process failed (exit={$process->getExitCode()}): " . trim($process->getErrorOutput() . ' ' . $process->getOutput())
                 );
             }
 

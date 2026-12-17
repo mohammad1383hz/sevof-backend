@@ -65,4 +65,24 @@ class PostHtmlTest extends TestCase
         [$intro] = PostHtml::mask(PostHtml::split(self::GUTENBERG)[0]['html']);
         $this->assertContains('links_changed', PostHtml::problems($intro, (string) preg_replace('/\{\{A_1\}\}(.*?)<\/a>/u', '$1', $intro)));
     }
+
+    public function test_new_text_gets_the_posts_own_style_never_the_ais(): void
+    {
+        $post = '<p style="text-align: justify;"><span style="font-size: 14pt;">یک</span></p><p style="text-align: justify;"><span style="font-size: 14pt;">دو</span></p>'
+            .'<p>بی‌استایل</p><ul class="wp-block-list"><li>مورد</li></ul>';
+        $ai = '<p style="color:red" onclick="x()"><span style="font-size:99px">تازه <strong class="x">مهم</strong></span></p><ul><li>جدید</li></ul>';
+
+        $bare = PostHtml::bare($ai);
+        $this->assertSame('<p>تازه <strong>مهم</strong></p><ul><li>جدید</li></ul>', $bare);
+        $this->assertSame([], PostHtml::unsafe($bare));
+
+        $this->assertSame(
+            '<p style="text-align: justify;"><span style="font-size: 14pt;">تازه <strong>مهم</strong></span></p><ul class="wp-block-list"><li>جدید</li></ul>',
+            PostHtml::inheritStyles($bare, PostHtml::styles($post)),
+        );
+
+        // استایل خود پاراگراف بر استایل غالب مقاله مقدم است، حتی وقتی بی‌استایل است
+        $this->assertSame('<p>تازه</p>', PostHtml::inheritStyles('<p>تازه</p>', PostHtml::styles('<p>قبلی</p>') + PostHtml::styles($post)));
+        $this->assertSame('<p>تازه</p>', PostHtml::inheritStyles('<p>تازه</p>', PostHtml::styles('<p id="a" onclick="x()">قبلی</p>')));
+    }
 }

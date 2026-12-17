@@ -9,12 +9,17 @@ use App\Jobs\Products\PageProduct\RunPageProductSeoPipelineJob;
 use App\Models\PageProduct\PageProductSeoOptimization;
 use App\Models\Site;
 use App\Models\SiteProduct;
+use App\Jobs\Products\RefreshSiteProductsJob;
+use App\Jobs\Products\SyncSiteProductsJob;
+use App\Services\Products\SiteProductService;
 use App\Services\Products\PageProduct\PageProductGapDetectionService;
 use App\Services\Products\PageProduct\PageProductSeoPublisherResolver;
 use App\Services\Products\PageProduct\ProductContentSanitizer;
 use App\Services\SubscriptionService;
 use App\Support\ContentLanguage;
+use Illuminate\Bus\UniqueLock;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -298,10 +303,48 @@ class PageProductSeoController extends Controller
             $query->whereRaw('LOWER(name) LIKE ?', ['%'.str_replace(['\\', '%', '_'], ['\\\\', '\%', '\_'], $word).'%']);
         }
 
-        $page = $query->orderByDesc('id')->paginate(24, ['id', 'name', 'url', 'price', 'currency', 'images']);
+        // وضعیت سئو هر محصول از روی ردیف‌های بهینه‌سازی‌اش: در حال بررسی > بهینه‌شده > بهینه‌نشده
+        $this->failStale($site);
+        $opt = (new PageProductSeoOptimization)->getTable();
+        $productsTable = (new SiteProduct)->getTable();
+        $has = fn (array $statuses) => fn ($q) => $q->selectRaw('1')->from($opt)
+            ->whereColumn("{$opt}.site_product_id", "{$productsTable}.id")
+            ->whereIn("{$opt}.status", $statuses);
+        $filters = [
+            'all' => fn ($q) => $q,
+            'not_optimized' => fn ($q) => $q->whereNotExists($has(self::OPEN))->whereNotExists($has(self::DONE)),
+            'in_progress' => fn ($q) => $q->whereExists($has(self::OPEN)),
+            'optimized' => fn ($q) => $q->whereNotExists($has(self::OPEN))->whereExists($has(self::DONE)),
+        ];
+        // تعداد هر تب با همان جستجو، تا کاربر بداند هر فیلتر چند محصول دارد
+        $counts = array_map(fn ($f) => $f(clone $query)->count(), $filters);
+        $filters[array_key_exists($request->query('filter'), $filters) ? $request->query('filter') : 'all']($query);
+
+        $sort = (string) $request->query('sort', 'newest');
+        match ($sort) {
+            'oldest' => $query->orderBy('id'),
+            'name' => $query->orderBy('name')->orderByDesc('id'),
+            // بدون قیمت‌ها آخر
+            'price_desc' => $query->orderByRaw('price IS NULL')->orderByDesc('price')->orderByDesc('id'),
+            'price_asc' => $query->orderByRaw('price IS NULL')->orderBy('price')->orderByDesc('id'),
+            default => $query->orderByDesc('id'),
+        };
+
+        $page = $query->paginate(48, ['id', 'name', 'url', 'price', 'currency', 'images']);
+
+        $seoRows = PageProductSeoOptimization::where('site_id', $site->id)
+            ->whereIn('site_product_id', $page->getCollection()->pluck('id'))
+            ->get(['site_product_id', 'status', 'published_at', 'updated_at'])
+            ->groupBy('site_product_id');
 
         return response()->json([
-            'data' => $page->getCollection()->map(function (SiteProduct $p) {
+            'data' => $page->getCollection()->map(function (SiteProduct $p) use ($seoRows) {
+                $rows = $seoRows->get($p->id, collect());
+                $done = $rows->whereIn('status', self::DONE);
+                $seoStatus = $rows->whereIn('status', self::OPEN)->isNotEmpty()
+                    ? 'in_progress'
+                    : ($done->isNotEmpty() ? 'optimized' : 'none');
+
                 $images = is_string($p->images) ? json_decode($p->images, true) : $p->images;
                 $first = is_array($images) ? ($images[0] ?? null) : null;
 
@@ -315,15 +358,171 @@ class PageProductSeoController extends Controller
                     'price' => $p->price !== null ? (float) $p->price : null,
                     'currency' => $p->currency,
                     'image' => is_string($src) && $src !== '' ? $src : null,
+                    'seo_status' => $seoStatus,
+                    'optimized_at' => $done->map(fn ($r) => $r->published_at ?? $r->updated_at)->max()?->toIso8601String(),
                 ];
             })->values(),
             'meta' => [
                 'current_page' => $page->currentPage(),
                 'last_page' => $page->lastPage(),
                 'total' => $page->total(),
+                'counts' => $counts,
             ],
             'limits' => $this->limits($request, $subscriptionService),
+            'sync' => [
+                'products_limit' => $site->products_limit,
+                'max' => SiteProductService::MAX_REQUESTED_PRODUCTS,
+                'synced_at' => $site->products_synced_at,
+            ],
+            // a WordPress site works without the plugin too, but the front suggests installing it (better detection, theme-styled output)
+            'plugin' => [
+                'wordpress' => app(PageProductSeoPublisherResolver::class)->platform($site) === PageProductSeoPublisherResolver::WORDPRESS
+                    && ($site->is_wordpress || $site->is_woocommerce || $site->connection),
+                'connected' => (bool) $site->connection?->isConnected(),
+            ],
         ]);
+    }
+
+    /** Paid users: "add my site's N most recent products" raises the site's sync cap and syncs right away. */
+    public function syncProducts(Request $request, Site $site, SubscriptionService $subscriptionService): JsonResponse
+    {
+        $this->authorizeSiteAccess($request, $site);
+
+        if (! $subscriptionService->hasActivePaidPlan($request->user())) {
+            return response()->json(['message' => 'This is available on paid plans only.', 'code' => 'paid_only'], 402);
+        }
+
+        $validated = $request->validate([
+            'count' => 'required|integer|min:100|max:'.SiteProductService::MAX_REQUESTED_PRODUCTS,
+        ]);
+
+        // another sync is running: a new dispatch would be dropped silently and the new number never applied
+        $lock = Cache::lock(UniqueLock::getKey(new SyncSiteProductsJob($site->id)));
+        if (! $lock->get()) {
+            return response()->json([
+                'message' => 'Products for this site are being synced right now; try again when it finishes.',
+                'code' => 'sync_running',
+                'status' => $this->syncStatus($site),
+            ], 409);
+        }
+        $lock->release();
+
+        // don't lower a bigger cap an admin set (products:sync --limit); the next sync would delete the extra products
+        if ((int) $site->products_limit <= SiteProductService::MAX_REQUESTED_PRODUCTS) {
+            $site->update(['products_limit' => $validated['count']]);
+        }
+        Cache::put(SyncSiteProductsJob::progressKey($site->id), [
+            'started_at' => now()->toIso8601String(),
+            'start_count' => $this->inStockCount($site),
+        ], now()->addMinutes(20)); // without a worker the progress bar must not stay forever
+        SyncSiteProductsJob::dispatch($site->id, force: true);
+
+        $status = $this->syncStatus($site->fresh());
+
+        return response()->json([
+            'message' => "Adding products has started; it takes about {$status['eta_minutes']} minutes.",
+            'products_limit' => $status['products_limit'],
+            'status' => $status,
+        ], 202);
+    }
+
+    /** Paid users: add every product of a category by its link (e.g. /product-category/custom-printing/ or /collections/summer) */
+    public function importCategory(Request $request, Site $site, SubscriptionService $subscriptionService, SiteProductService $service): JsonResponse
+    {
+        $this->authorizeSiteAccess($request, $site);
+
+        if (! $subscriptionService->hasActivePaidPlan($request->user())) {
+            return response()->json(['message' => 'This is available on paid plans only.', 'code' => 'paid_only'], 402);
+        }
+
+        $validated = $request->validate(['url' => 'required|string|max:2000']);
+
+        @set_time_limit(300);
+        $result = $service->importCategoryFromUrl($site, $validated['url']);
+
+        if (! $result['ok']) {
+            return response()->json(['message' => $result['message']], 422);
+        }
+
+        return response()->json([
+            'message' => "{$result['count']} products were added from \"{$result['category']}\".",
+            'count' => $result['count'],
+            'category' => $result['category'],
+        ]);
+    }
+
+    /**
+     * "Refresh product data from the site": name, price and stock of the saved products are read again
+     * (the owner renamed a product on the site and wants this list to follow). No product is deleted.
+     */
+    public function refreshProducts(Request $request, Site $site): JsonResponse
+    {
+        $this->authorizeSiteAccess($request, $site);
+
+        // another sync or refresh is running: a new dispatch would be dropped silently
+        foreach ([new RefreshSiteProductsJob($site->id), new SyncSiteProductsJob($site->id)] as $job) {
+            $lock = Cache::lock(UniqueLock::getKey($job));
+
+            if (! $lock->get()) {
+                return response()->json([
+                    'message' => 'Products for this site are being updated right now; try again when it finishes.',
+                    'code' => 'sync_running',
+                    'status' => $this->syncStatus($site),
+                ], 409);
+            }
+
+            $lock->release();
+        }
+
+        Cache::put(SyncSiteProductsJob::progressKey($site->id), [
+            'started_at' => now()->toIso8601String(),
+            'start_count' => $this->inStockCount($site),
+            'mode' => 'refresh',
+        ], now()->addMinutes(20)); // without a worker the progress bar must not stay forever
+        RefreshSiteProductsJob::dispatch($site->id);
+
+        return response()->json([
+            'message' => 'Updating product data has started; check the list again in a few minutes.',
+            'status' => $this->syncStatus($site),
+        ], 202);
+    }
+
+    /** Product sync status for the progress bar (the front polls every few seconds) */
+    public function syncProductsStatus(Request $request, Site $site): JsonResponse
+    {
+        $this->authorizeSiteAccess($request, $site);
+
+        return response()->json(['data' => $this->syncStatus($site)]);
+    }
+
+    protected function inStockCount(Site $site): int
+    {
+        return SiteProduct::where('site_id', $site->id)
+            ->where(fn ($q) => $q->whereNull('stock_status')->orWhere('stock_status', '!=', 'outofstock'))
+            ->count();
+    }
+
+    /** @return array{running: bool, mode: string, products_limit: int|null, count: int, eta_minutes: int, remaining_minutes: int, synced_at: mixed} */
+    protected function syncStatus(Site $site): array
+    {
+        $progress = Cache::get(SyncSiteProductsJob::progressKey($site->id));
+        $target = (int) ($site->products_limit ?: 100);
+
+        // estimate: an API (WooCommerce/Shopify) gives ~1500 products a minute; crawling ~300 pages a minute; +1 minute queue
+        $perMinute = $site->is_woocommerce || $site->shopifyConnection?->isConnected() ? 1500 : 300;
+        $eta = min(15, (int) ceil($target / $perMinute) + 1);
+
+        $elapsed = $progress ? (int) floor(now()->diffInSeconds($progress['started_at'], true) / 60) : 0;
+
+        return [
+            'running' => (bool) $progress,
+            'mode' => $progress['mode'] ?? 'sync',
+            'products_limit' => $site->products_limit,
+            'count' => $this->inStockCount($site),
+            'eta_minutes' => $eta,
+            'remaining_minutes' => max(1, $eta - $elapsed),
+            'synced_at' => $site->products_synced_at,
+        ];
     }
 
     /** مرحله ۱: انتخاب محصولات و شروع فلو. */
@@ -336,9 +535,15 @@ class PageProductSeoController extends Controller
         $validated = $request->validate([
             'product_ids' => 'required|array|min:1|max:'.$max,
             'product_ids.*' => 'integer|distinct',
+            'custom_prompt' => 'nullable|string|max:1000',
         ]);
 
         $productIds = array_values(array_map('intval', $validated['product_ids']));
+        $customPrompt = trim((string) ($validated['custom_prompt'] ?? '')) ?: null;
+
+        if ($customPrompt !== null && count($productIds) !== 1) {
+            return response()->json(['message' => 'دستور دلخواه فقط وقتی یک محصول انتخاب شده قابل استفاده است.'], 422);
+        }
 
         if (SiteProduct::where('site_id', $site->id)->whereIn('id', $productIds)->count() !== count($productIds)) {
             return response()->json([
@@ -390,11 +595,15 @@ class PageProductSeoController extends Controller
                 'site_id' => $site->id,
                 'site_product_id' => $productId,
                 'batch' => $batch,
+                'custom_prompt' => $customPrompt,
                 'status' => PageProductSeoOptimization::STATUS_PENDING,
             ])->id;
         }
 
-        RunPageProductSeoPipelineJob::dispatch($ids);
+        // تکه‌های کوچک: یک job صد محصولی از retry_after صف بیشتر طول می‌کشید و هم‌زمان دوباره اجرا و «ناموفق» علامت می‌خورد
+        foreach (array_chunk($ids, RunPageProductSeoPipelineJob::CHUNK) as $chunk) {
+            RunPageProductSeoPipelineJob::dispatch($chunk);
+        }
 
         return response()->json([
             'message' => $alreadyOpen > 0
@@ -412,6 +621,12 @@ class PageProductSeoController extends Controller
         PageProductSeoOptimization::STATUS_ANALYZING,
         PageProductSeoOptimization::STATUS_READY,
         PageProductSeoOptimization::STATUS_APPROVED,
+    ];
+
+    /** محصول «بهینه‌شده»: منتشر شده یا از اول نقصی نداشت */
+    private const DONE = [
+        PageProductSeoOptimization::STATUS_PUBLISHED,
+        PageProductSeoOptimization::STATUS_SKIPPED,
     ];
 
     /** @param list<int> $productIds  @return list<int> */
@@ -459,6 +674,16 @@ class PageProductSeoController extends Controller
             ->update([
                 'status' => PageProductSeoOptimization::STATUS_FAILED,
                 'error' => 'Processing failed or timed out. Please select again.',
+                'updated_at' => now(),
+            ]);
+
+        // job ارسال حداکثر ۳ دقیقه طول می‌کشد؛ «syncing» قدیمی یعنی worker وسط کار مرده و کاربر بدون این، دیگر نمی‌تواند دوباره بفرستد
+        PageProductSeoOptimization::where('site_id', $site->id)
+            ->where('wp_sync_status', 'syncing')
+            ->where('updated_at', '<', now()->subMinutes(15))
+            ->update([
+                'wp_sync_status' => 'failed',
+                'publish_error' => 'ارسال به سایت نیمه‌کاره ماند. لطفاً دوباره ارسال کنید.',
                 'updated_at' => now(),
             ]);
     }

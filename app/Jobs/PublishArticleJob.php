@@ -20,7 +20,7 @@ class PublishArticleJob implements ShouldQueue
 
     public function __construct(
         public Article $article,
-        public string $action = 'publish',   // publish | update
+        public string $action = 'publish',   // publish | update | auto (اتوماسیون)
     ) {
     }
 
@@ -28,6 +28,7 @@ class PublishArticleJob implements ShouldQueue
     {
         $publisher = $resolver->for($this->article);
 
+        // 'auto' (autopilot) publishes like a manual send
         $this->action === 'update'
             ? $publisher->update($this->article)
             : $publisher->create($this->article);

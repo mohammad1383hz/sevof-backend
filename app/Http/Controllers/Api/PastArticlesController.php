@@ -38,8 +38,10 @@ class PastArticlesController extends Controller
 
         $connection = $posts->connection($site);
 
-        // اولین بار که کاربر صفحه را باز می‌کند، فهرست خودکار از سایت خوانده می‌شود
-        if ($connection && ! $connection->past_posts_synced_at && ! $this->syncRunning($connection)) {
+        // فقط اولین بار خودکار خوانده می‌شود؛ بعد از failed/outdated کاربر خودش «دوباره بخوان» را می‌زند،
+        // وگرنه polling صفحه هر ۳ ثانیه دوباره شروع می‌کرد و پیام خطا (مثلاً افزونه‌ی قدیمی) هیچ‌وقت دیده نمی‌شد
+        if ($connection && ! $connection->past_posts_synced_at && ! $this->syncRunning($connection)
+            && ! in_array($connection->past_posts_sync_status, ['failed', 'outdated'], true)) {
             $this->queueSync($connection, $site);
         }
 
@@ -118,8 +120,12 @@ class PastArticlesController extends Controller
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
-        if (array_key_exists('editable', $remote) && ! $remote['editable']) {
-            $wordpressArticle->update(['editable' => false, 'not_editable_reason' => $remote['not_editable_reason'] ?? null]);
+        // هر دو جهت: بعد از به‌روز شدن افزونه (مثلاً پست‌های BeTheme) پست دوباره قابل ویرایش می‌شود
+        if (array_key_exists('editable', $remote)) {
+            $wordpressArticle->update([
+                'editable' => (bool) $remote['editable'],
+                'not_editable_reason' => $remote['editable'] ? null : ($remote['not_editable_reason'] ?? null),
+            ]);
         }
 
         return response()->json(['data' => [
@@ -159,8 +165,13 @@ class PastArticlesController extends Controller
         $this->authorizeSiteAccess($request, $site);
         abort_if((int) $wordpressArticle->site_id !== (int) $site->id, 404);
 
+        // پرامپت دلخواه کاربر برای همین نوبت آپدیت (اختیاری)
+        $instructions = trim((string) ($request->validate([
+            'instructions' => 'nullable|string|max:1000',
+        ])['instructions'] ?? ''));
+
         try {
-            $refresh = $refreshes->startForPost($wordpressArticle);
+            $refresh = $refreshes->startForPost($wordpressArticle, instructions: $instructions ?: null);
         } catch (InsufficientCreditException $e) {
             return response()->json(['code' => 'insufficient_credit', 'message' => $e->getMessage()], 402);
         } catch (RuntimeException $e) {
@@ -188,15 +199,18 @@ class PastArticlesController extends Controller
     }
 
     /** @return Collection<int, array> همه‌ی پست‌های قدیمی سایت با داده‌ی گوگل؛ فرصت‌ها اول */
-    protected function rows(Site $site, SearchConsoleInsightsService $insights): Collection
+    public function rows(Site $site, SearchConsoleInsightsService $insights): Collection
     {
         $metrics = $insights->pageMetrics($site);
         $topQueries = $insights->topQueryByPage($site);
 
         $latestRefresh = ArticleRefresh::where('site_id', $site->id)
             ->where('source', ArticleRefresh::SOURCE_WP_POST)
-            ->latest('id')
+            // فقط یک لینک به مقاله‌ی تازه گذاشته؛ پست را «به‌روزشده» نشان نمی‌دهد و جلوی آپدیت واقعی‌اش را نمی‌گیرد
+            ->where('reason', '!=', ArticleRefresh::REASON_INBOUND_LINK)
             ->get(['id', 'token', 'wordpress_article_id', 'status', 'stage', 'stage_started_at', 'reason', 'summary', 'credit_used', 'error', 'after', 'created_at', 'applied_at'])
+            // مرتب‌سازی در PHP: ORDER BY روی ردیف‌هایی که متن کامل مقاله (after) دارند «Out of sort memory» می‌داد (citysazeh.com)
+            ->sortByDesc('id')
             ->unique('wordpress_article_id')
             ->keyBy('wordpress_article_id');
 

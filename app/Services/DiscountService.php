@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Discount;
+use App\Models\Payment;
 use App\Models\Plan;
 use App\Models\User;
 use Illuminate\Support\Facades\Log;
@@ -14,7 +15,8 @@ class DiscountService
      */
     public function setGlobalDiscount(int $percentage, ?int $durationMinutes = null): Discount
     {
-        Discount::global()->where('is_active', true)->update(['is_active' => false]);
+        // کدهای سقف‌دار (مثل کد استوری) تخفیف کلی خودکار نیستن و نباید غیرفعال بشن
+        Discount::global()->whereNull('max_uses')->where('is_active', true)->update(['is_active' => false]);
 
         return Discount::create([
             'user_id'           => null,
@@ -89,6 +91,7 @@ class DiscountService
     public function usableGlobalDiscount(): ?Discount
     {
         return Discount::global()
+            ->whereNull('max_uses')
             ->where('is_active', true)
             ->get()
             ->first(fn (Discount $d) => $d->isUsable());
@@ -100,7 +103,7 @@ class DiscountService
      * - اگه کد اختصاصیِ یک کاربر دیگه باشه (user_id مال یکی دیگه‌ست)، رد می‌شه؛
      *   کدهای کلی (user_id = null) برای همه قابل‌استفاده‌ن.
      */
-    public function findUsableDiscountByCode(string $code, User $user): ?Discount
+    public function findUsableDiscountByCode(string $code, User $user, int $periodMonths): ?Discount
     {
         $discount = Discount::byCode($code)->first();
 
@@ -109,6 +112,17 @@ class DiscountService
         }
 
         if ($discount->user_id !== null && $discount->user_id !== $user->id) {
+            return null;
+        }
+
+        // period_months = کمترین مدت مجاز؛ مثلاً 3 یعنی خرید ۳ و ۶ ماهه، 6 یعنی فقط ۶ ماهه
+        if ($discount->period_months !== null && $periodMonths < $discount->period_months) {
+            return null;
+        }
+
+        // کد سقف‌دار: هر کاربر فقط یک‌بار
+        if ($discount->max_uses !== null && Payment::where('user_id', $user->id)
+            ->where('discount_id', $discount->id)->where('status', 'success')->exists()) {
             return null;
         }
 
@@ -148,6 +162,14 @@ class DiscountService
      */
     public function markPersonalDiscountUsed(Discount $discount): void
     {
+        // کد عمومیِ سقف‌دار: یک مصرف ثبت می‌شه؛ با رسیدن به max_uses خودش از isUsable می‌افته.
+        // shortcut: سقف موقع پرداخت موفق شمرده می‌شه، پس چند پرداختِ هم‌زمان ممکنه کمی از سقف رد بشه.
+        if ($discount->max_uses !== null) {
+            $discount->increment('used_count');
+
+            return;
+        }
+
         if ($discount->user_id === null) {
             return;
         }

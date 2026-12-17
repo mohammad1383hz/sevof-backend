@@ -11,11 +11,13 @@ class AdminAuthController extends Controller
 {
     public function showLogin()
     {
-        if (session('admin_id')) {
-            return redirect()->route('admin.dashboard');
+        $admin = session('admin_id') ? Admin::find(session('admin_id')) : null;
+
+        if ($admin?->is_active) {
+            return redirect($this->homeFor($admin));
         }
 
-        return view('admin.auth.login');
+        return view('admin.auth.login', ['support' => request()->routeIs('support.*')]);
     }
 
     public function login(Request $request)
@@ -36,15 +38,25 @@ class AdminAuthController extends Controller
         $request->session()->put('admin_auth', true);
         $admin->forceFill(['last_login_at' => now()])->save();
 
-        return redirect()->intended(route('admin.dashboard'));
+        // کارشناس پشتیبانی همیشه به پنل تیکت می‌رود، نه به آدرس ادمینی که قبلاً خواسته بوده
+        return $admin->isSupport()
+            ? redirect($this->homeFor($admin))
+            : redirect()->intended($this->homeFor($admin));
     }
 
     public function logout(Request $request)
     {
+        $support = $request->routeIs('support.*');
+
         $request->session()->forget(['admin_id', 'admin_auth', 'admin']);
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return redirect()->route('admin.login');
+        return redirect()->route($support ? 'support.login' : 'admin.login');
+    }
+
+    private function homeFor(Admin $admin): string
+    {
+        return $admin->isSupport() ? route('support.tickets.index') : route('admin.dashboard');
     }
 }

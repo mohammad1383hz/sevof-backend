@@ -170,7 +170,10 @@ class WordPressTaxonomyService
      */
     public function syncSiteWordpressData(Site $site): array
     {
-        $base = $this->normalizeUrl($site->url);
+        // وردپرس سایت ممکن است روی ساب‌دامنه باشد (مثل mag.example.com) و خود example.com اصلاً
+        // وردپرس نباشد؛ آن وقت wp-json روی site->url جواب 404 می‌دهد و فهرست مطالب خالی می‌ماند
+        // (یعنی هیچ لینک داخلی‌ای برای مقاله‌های بعدی نمی‌مانَد). آدرس اتصال، آدرس درست است.
+        $base = $this->normalizeUrl($site->connection?->wp_url ?: $site->url);
 
         if ($base === null) {
             return ['categories_count' => 0, 'tags_count' => 0, 'posts_count' => 0];
@@ -239,7 +242,7 @@ class WordPressTaxonomyService
      */
     public function syncPostsForSite(Site $site): int
     {
-        $posts = $this->extractPosts($site->url);
+        $posts = $this->extractPosts($site->connection?->wp_url ?: $site->url);
 
         return $this->savePosts($site, $posts);
     }

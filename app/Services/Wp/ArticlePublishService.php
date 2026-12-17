@@ -7,9 +7,16 @@ use App\Models\AgentSetting;
 use App\Models\ArticlePublishLog;
 use App\Models\Banner;
 use App\Models\SiteConnection;
+use App\Models\SiteProduct;
+use App\Models\WordpressArticle;
+use App\Services\AI\ArticleWriterService;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use App\Support\ContentLanguage;
+use App\Support\RankMathChecks;
 use League\CommonMark\CommonMarkConverter;
 use Throwable;
 
@@ -36,6 +43,8 @@ use Throwable;
  */
 class ArticlePublishService implements \App\Contracts\ArticlePublisher
 {
+    use Concerns\SwitchesWpRoute;
+
     /**
      * هر وقت ساختار payload تغییر کنه (بنر، lead_images، images روی هر
      * section، و حالا category_id/tags) این عدد باید بره بالا تا پلاگین
@@ -53,6 +62,7 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
 
     public function __construct(
         private readonly AgentSignatureService $signer,
+        private readonly \App\Services\AI\SiteLogoResolver $logoResolver,
     ) {
         $this->markdown = new CommonMarkConverter([
             'html_input' => 'strip',
@@ -110,6 +120,7 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
             ]);
 
             $this->syncTaxonomyBack($article, $result['body'] ?? []);
+            $this->registerForInternalLinks($article->fresh());
         } else {
             $article->update([
                 'wp_sync_status' => 'failed',
@@ -118,6 +129,30 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
         }
 
         return $result;
+    }
+
+    /**
+     * مقاله‌ی منتشرشده باید در فهرست مطالب سایت (site_wordpress_articles) باشد، وگرنه
+     * RelatedArticleLinkService چیزی برای لینک‌دادن پیدا نمی‌کند و سایتی که همه‌ی محتوایش
+     * یوتیکسی است هیچ‌وقت لینک داخلی نمی‌گیرد. managed = true یعنی «مقاله‌ی یوتیکس»، پس
+     * بخش «آپدیت پست‌های قدیمی» (که managed = false می‌خواهد) این ردیف‌ها را نمی‌بیند.
+     */
+    protected function registerForInternalLinks(Article $article): void
+    {
+        if ($article->publish_status !== 'published' || ! $article->wp_post_id || ! $article->wp_permalink) {
+            return;
+        }
+
+        WordpressArticle::updateOrCreate(
+            ['site_id' => $article->website_id, 'wp_post_id' => $article->wp_post_id],
+            [
+                'title' => Str::limit((string) $article->title, 250, ''),
+                'url' => $article->wp_permalink,
+                'published_at' => $article->published_at,
+                'managed' => true,
+                'synced_at' => now(),
+            ],
+        );
     }
 
     public function update(Article $article): array
@@ -151,6 +186,15 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
             return $this->fail($article, ArticlePublishLog::ACTION_UPDATE, $e->getMessage());
         }
 
+        // یوتیکس برای مقاله‌ی draftِ سینک‌شده دکمه‌ی انتشار ندارد و خود کاربر را به پیشخوان
+        // وردپرس می‌فرستد؛ پس اگر همان‌جا پست را منتشر کرده باشد، فرستادن دوباره‌ی وضعیت
+        // draft پستِ منتشرشده‌اش را بی‌صدا به پیش‌نویس برمی‌گرداند (تیکت ۵۱۱). نبودِ
+        // post_status یعنی «وضعیت فعلی وردپرس دست نخورد» و انتشار عمدی از یوتیکس
+        // (publish) همچنان فرستاده می‌شود.
+        if ($postStatus === 'draft') {
+            unset($payload['post_status']);
+        }
+
         $path = rtrim(config('wordpress_agent.plugin_routes.articles'), '/') . '/' . $article->wp_post_id;
         $signingPath = rtrim(config('wordpress_agent.signing_paths.articles'), '/') . '/' . $article->wp_post_id;
 
@@ -180,16 +224,22 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
         $this->logResult($article, ArticlePublishLog::ACTION_UPDATE, $result);
 
         if ($result['ok']) {
+            $body = is_array($result['body'] ?? null) ? $result['body'] : [];
+            // وضعیت واقعی پست را از پاسخ افزونه می‌گیریم، چون ممکن است کاربر خودش در
+            // وردپرس منتشرش کرده باشد و ما post_status نفرستاده باشیم.
+            $published = ($body['status'] ?? $postStatus) === 'publish';
+
             $article->update([
                 'wp_sync_status' => 'synced',
-                'publish_status' => $postStatus === 'publish' ? 'published' : 'draft',
-                'wp_permalink' => is_array($result['body'] ?? null) ? ($result['body']['permalink'] ?? $article->wp_permalink) : $article->wp_permalink,
+                'publish_status' => $published ? 'published' : 'draft',
+                'wp_permalink' => $body['permalink'] ?? $article->wp_permalink,
                 'publish_error' => null,
-                'published_at' => $postStatus === 'publish' ? ($article->published_at ?? now()) : null,
+                'published_at' => $published ? ($article->published_at ?? now()) : null,
                 'last_synced_at' => now(),
             ]);
 
             $this->syncTaxonomyBack($article, $result['body'] ?? []);
+            $this->registerForInternalLinks($article->fresh());
         } else {
             $article->update([
                 'wp_sync_status' => 'failed',
@@ -296,7 +346,7 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
     {
         $sections = $article->sections;
 
-        $galleryPlacement = $this->buildGalleryPlacement($sections, $article->image_gallery);
+        $galleryPlacement = $this->buildGalleryPlacement($sections, $article->image_gallery, $article->focus_keyword);
 
         $payload = [
             'payload_version' => self::PAYLOAD_VERSION,
@@ -467,7 +517,7 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
      * و فایلی که واقعاً روی دیسک موجوده در نظر گرفته می‌شود. statusهای صریح
      * دیگر همچنان رد می‌شوند. ترتیب نهایی بر اساس after_section و بعد order.
      */
-    protected function buildGalleryPlacement($sections, mixed $gallery): array
+    protected function buildGalleryPlacement($sections, mixed $gallery, ?string $focusKeyword = null): array
     {
         // image_gallery may be returned by Eloquent as an array, a JSON string
         // (when the model cast is missing), or an Illuminate Collection. The
@@ -518,7 +568,8 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
             }
 
             $encoded = array_merge($file, [
-                'alt'   => $item['alt'] ?? null,
+                // اولین تصویر بین متن کلمه کلیدی را در alt دارد (آزمون Rank Math)
+                'alt'   => $lead === [] && $bySection === [] ? RankMathChecks::altWithKeyword($item['alt'] ?? null, $focusKeyword) : ($item['alt'] ?? null),
                 'order' => $item['order'] ?? null,
             ]);
 
@@ -690,7 +741,8 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
         }
 
         return array_merge($file, [
-            'alt' => $article->image_alt,
+            // مقاله‌های قبلی هم: Rank Math کلمه کلیدی را در alt تصویر می‌خواهد
+            'alt' => RankMathChecks::altWithKeyword($article->image_alt, $article->focus_keyword),
         ]);
     }
 
@@ -707,12 +759,133 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
             return null;
         }
 
+        $html = $this->pointBannerToTarget($article, $banner->html);
+
+        // مقاله‌ی یک محصول (oomoo.ir): بنر خود محصول با عکس و اسمش، نه لوگو و معرفی کلی فروشگاه
+        if ($product = $this->bannerProduct($article)) {
+            return [
+                'id'        => $banner->id,
+                'html'      => self::productBannerHtml($product, (string) ($banner->site_name ?: $article->site?->name)),
+                'site_name' => $banner->site_name,
+            ];
+        }
+
+        // خودِ فایلِ لوگو (WebPِ کوچک) هم فرستاده می‌شود تا پلاگین آن را در
+        // Media Library سایت آپلود کند و در HTML جایگزینِ logo_url کند؛
+        // پلاگینِ قدیمی این کلید را نادیده می‌گیرد و همان لینک می‌ماند.
+        $logo = $this->logoResolver->bannerLogoWebp($banner->logo_url, (int) $banner->site_id);
+
         return array_filter([
             'id'        => $banner->id,
-            'html'      => $banner->html,
+            'html'      => $html,
             'logo_url'  => $banner->logo_url,
             'site_name' => $banner->site_name,
+            'logo'      => $logo === null ? null : [
+                'filename' => $logo['filename'],
+                'mime'     => 'image/webp',
+                'base64'   => base64_encode($logo['contents']),
+            ],
         ], fn ($value) => $value !== null && $value !== '');
+    }
+
+    /**
+     * بنر برای کل سایت است و به صفحه‌ی اصلی لینک می‌شود؛ در هر مقاله لینکش به محصول همان موضوع
+     * (مثلاً «خرید اکانت چت جی پی تی پلاس» → صفحه‌ی محصول ChatGPT Plus) یا صفحه‌ی هدف ایده می‌رود.
+     */
+    protected function pointBannerToTarget(Article $article, string $html): string
+    {
+        $root = rtrim((string) $article->site?->url, '/');
+
+        if ($root === '') {
+            return $html;
+        }
+
+        $target = Cache::rememberForever("article-banner-target:{$article->id}", fn () => $this->bannerTarget($article) ?? '');
+
+        if ($target === '') {
+            return $html;
+        }
+
+        return preg_replace_callback('/href="([^"]*)"/', fn ($m) => rtrim(html_entity_decode($m[1]), '/') === $root
+            ? 'href="'.e($target).'"'
+            : $m[0], $html) ?? $html;
+    }
+
+    /** محصولی که بنر به آن لینک شده، اگر عکس دارد و سایت فارسی است (متن بنر محصول فارسی است). */
+    protected function bannerProduct(Article $article): ?SiteProduct
+    {
+        $target = (string) Cache::get("article-banner-target:{$article->id}", '');
+
+        if ($target === '' || ! ContentLanguage::isPersian(ContentLanguage::forSite($article->site))) {
+            return null;
+        }
+
+        $product = SiteProduct::where('site_id', $article->website_id)->where('url', $target)->first();
+
+        return $product && self::productImage($product) ? $product : null;
+    }
+
+    public static function productImage(SiteProduct $product): ?string
+    {
+        $first = ((array) $product->images)[0] ?? null;
+        $url = is_array($first) ? ($first['src'] ?? $first['url'] ?? null) : $first;
+
+        return is_string($url) && preg_match('#^https?://#i', $url) ? $url : null;
+    }
+
+    public static function productBannerHtml(SiteProduct $product, string $siteName): string
+    {
+        $name = e(trim($product->name));
+        $url = e($product->url);
+        $image = e((string) self::productImage($product));
+        $line = $siteName !== '' ? 'همین حالا «'.$name.'» را از '.e($siteName).' تهیه کنید.' : 'همین حالا «'.$name.'» را تهیه کنید.';
+
+        return '<div dir="rtl" style="margin:24px 0;border:1px solid #e5e7eb;border-radius:16px;overflow:hidden;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.06);font-family:inherit">'
+            .'<a href="'.$url.'" style="display:flex;align-items:center;gap:16px;padding:14px;text-decoration:none;color:inherit">'
+            .'<img src="'.$image.'" alt="'.$name.'" loading="lazy" style="width:120px;height:120px;object-fit:contain;border-radius:12px;background:#f8fafc;flex-shrink:0;margin:0">'
+            .'<span style="display:block;flex:1;min-width:0">'
+            .'<span style="display:block;font-size:18px;font-weight:800;line-height:1.6;color:#111827">'.$name.'</span>'
+            .'<span style="display:block;margin-top:6px;font-size:14px;line-height:1.8;color:#4b5563">'.$line.'</span>'
+            .'<span style="display:inline-block;margin-top:10px;padding:8px 18px;border-radius:10px;background:#16a34a;color:#fff;font-size:14px;font-weight:700">مشاهده و خرید</span>'
+            .'</span></a></div>';
+    }
+
+    protected function bannerTarget(Article $article): ?string
+    {
+        $fallback = $article->idea?->target_url ?: null;
+        $products = SiteProduct::where('site_id', $article->website_id)
+            ->whereNotNull('url')
+            ->where(fn ($q) => $q->whereNull('stock_status')->orWhere('stock_status', '!=', 'outofstock'))
+            ->latest('id')->limit(300)->get(['id', 'name', 'url']);
+
+        if ($products->isEmpty()) {
+            return $fallback;
+        }
+
+        try {
+            $pick = app(ArticleWriterService::class)->chat(
+                model: 'gpt-4o-mini',
+                system: 'From the product list pick the single product that this article is mainly about or is clearly trying to sell. If none clearly matches, return null. Product names may be in English while the article is Persian (e.g. چت جی پی تی = ChatGPT).',
+                user: "Article title: {$article->title}\nFocus keyword: {$article->focus_keyword}\n\nProducts (id | name):\n"
+                    .$products->map(fn ($p) => "{$p->id} | {$p->name}")->implode("\n"),
+                schemaName: 'banner_product',
+                schema: [
+                    'type' => 'object',
+                    'properties' => ['product_id' => ['type' => ['integer', 'null']]],
+                    'required' => ['product_id'],
+                    'additionalProperties' => false,
+                ],
+                temperature: 0,
+                timeout: 30,
+                maxTokens: 50,
+            );
+        } catch (Throwable $e) {
+            Log::warning('banner product pick failed', ['article_id' => $article->id, 'error' => $e->getMessage()]);
+
+            return $fallback;
+        }
+
+        return $products->firstWhere('id', (int) ($pick['product_id'] ?? 0))?->url ?: $fallback;
     }
 
     protected function markdownToHtml(?string $text): string
@@ -839,7 +1012,21 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
                 $normalizedPath
             );
 
-            [$statusCode, $responseBody, $transportError] = $this->sendDirect($url, $method, $headers, $body);
+            [$statusCode, $responseBody, $transportError] = $this->sendOverWorkingRoute($connection, $url, $method, $headers, $body);
+
+            // some hosts reject PUT/PATCH/DELETE with 405 before WordPress sees them;
+            // WordPress accepts the same request as POST + X-HTTP-Method-Override, and the signature keeps the original method
+            if (null === $transportError && 405 === $statusCode && ! in_array(strtoupper($method), ['GET', 'POST'], true)) {
+                Log::info('WordPress host blocked the HTTP method; retrying with method override', ['url' => $url, 'method' => strtoupper($method)]);
+
+                [$statusCode, $responseBody, $transportError] = $this->sendOverWorkingRoute(
+                    $connection,
+                    $url,
+                    'POST',
+                    $headers + ['X-HTTP-Method-Override' => strtoupper($method)],
+                    $body
+                );
+            }
 
             if (null !== $transportError) {
                 Log::warning('WordPress agent request failed', [
@@ -848,8 +1035,9 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
                 ]);
 
                 return [
-                    'ok'      => false,
-                    'message' => $transportError,
+                    'ok'        => false,
+                    'message'   => $transportError,
+                    'transport' => true, // سایت یا واسط جواب نداد (نه خطای خود وردپرس)
                 ];
             }
 
@@ -900,17 +1088,7 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
      */
     protected function sendDirect(string $url, string $method, array $headers, string $body): array
     {
-        $request = Http::withHeaders($headers)
-            ->withOptions(['allow_redirects' => false])
-            ->timeout(90);
-
-        if ($body !== '') {
-            $request = $request->withBody($body, 'application/json');
-        }
-
-        $response = $request->send($method, $url);
-
-        return [$response->status(), $response->body(), null];
+        return $this->directRequest($url, $method, $headers, $body, 90);
     }
 
     protected function logResult(Article $article, string $action, array $result): void
@@ -935,6 +1113,22 @@ class ArticlePublishService implements \App\Contracts\ArticlePublisher
     protected function formatWordPressError(int $statusCode, mixed $decodedBody, ?string $rawBody): string
     {
         $details = null;
+
+        // صفحه‌ی HTML با 403/405/418/429/503 یعنی فایروال یا چالش ضدربات هاست جلوی وردپرس جواب داده، نه خود وردپرس
+        // (405 فقط بعد از شکست تلاش دوباره با POST + Method-Override به اینجا می‌رسد؛ مثل چالش _dgjsc روی samgoldgallery.com)
+        if (! is_array($decodedBody) && in_array($statusCode, [403, 405, 418, 429, 503], true)
+            && is_string($rawBody) && stripos($rawBody, '<html') !== false) {
+            return "فایروال یا حالت ضدربات/ضد DDoS هاست سایت (HTTP {$statusCode}) درخواست سرور ما را ربات تشخیص داد و قبل از رسیدن به وردپرس مسدود کرد. "
+                .'لطفاً به پشتیبانی هاست تیکت بزنید و بنویسید: «لطفاً IP 195.248.240.173 را در فایروال و چالش جاوااسکریپت/ضد DDoS (مثل BitNinja، Imunify360، ModSecurity یا Cloudflare) whitelist کنید؛ این IP سرویس انتشار خودکار مقالات ما از طریق REST API وردپرس است و نباید مسدود شود.» '
+                .'بعد از تأیید پشتیبانی، دوباره تلاش کنید.';
+        }
+
+        // وردپرس مسیر افزونه را نمی‌شناسد: افزونه‌ی یوتیکس حذف/غیرفعال شده یا پیوندهای یکتا ریست نشده‌اند
+        if (is_array($decodedBody) && ($decodedBody['code'] ?? null) === 'rest_no_route') {
+            return 'افزونه‌ی یوتیکس روی سایت پیدا نشد؛ وردپرس مسیر REST افزونه را نمی‌شناسد. '
+                .'در پیشخوان وردپرس > افزونه‌ها مطمئن شوید افزونه‌ی یوتیکس نصب و فعال است، '
+                .'سپس در تنظیمات > پیوندهای یکتا یک‌بار «ذخیره تغییرات» بزنید و دوباره تلاش کنید.';
+        }
 
         if (is_array($decodedBody)) {
             $details = $decodedBody['message']

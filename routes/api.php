@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\ImageDownloadController;
 use App\Http\Controllers\Api\PageVisitController;
 use App\Http\Controllers\Api\PastArticlesController;
 use App\Http\Controllers\Api\Product\PageProduct\PageProductSeoController;
+use App\Http\Controllers\Api\Taxonomy\CategorySeoController;
 use App\Http\Controllers\Api\Product\ProductArticleController;
 use App\Http\Controllers\Api\Product\ProductSeoIdeaController;
 use App\Http\Controllers\Api\PublicArticleApiController;
@@ -24,6 +25,7 @@ use App\Http\Controllers\Api\SearchConsoleInsightsController;
 use App\Http\Controllers\Api\SiteConnectionController;
 use App\Http\Controllers\Api\SiteController;
 use App\Http\Controllers\Api\SiteKeywordController;
+use App\Http\Controllers\Api\SiteManualKeywordController;
 use App\Http\Controllers\Api\SiteKeywordSuggestionsController;
 use App\Http\Controllers\Api\SubscriptionController;
 use App\Http\Controllers\Api\SubscriptionExitSurveyController;
@@ -60,6 +62,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::middleware('auth:sanctum')->group(function () {
             Route::get('me', [AuthController::class, 'me']);
             Route::post('logout', [AuthController::class, 'logout']);
+            Route::patch('profile', [\App\Http\Controllers\Api\ProfileController::class, 'update']);
+            Route::post('profile/email/send', [\App\Http\Controllers\Api\ProfileController::class, 'sendEmailCode'])->middleware('throttle:3,1');
+            Route::post('profile/email/verify', [\App\Http\Controllers\Api\ProfileController::class, 'verifyEmail'])->middleware('throttle:10,1');
         });
     });
     Route::middleware('auth:sanctum')->group(function () {
@@ -93,6 +98,7 @@ Route::get('tickets', [TicketController::class, 'index']);
     // Subscription
     Route::get('subscription/me', [SubscriptionController::class, 'me']);
     Route::get('subscription/usage', [SubscriptionController::class, 'usageHistory']);
+    Route::get('payments', [SubscriptionController::class, 'payments']);
     Route::get('plans', [SubscriptionController::class, 'index']);
     Route::get('plans/{plan}', [SubscriptionController::class, 'show']);
     Route::post('/plans/{plan}/subscribe', [SubscriptionController::class, 'subscribe']);
@@ -130,6 +136,23 @@ Route::get('tickets', [TicketController::class, 'index']);
     Route::get('sites/{site}/past-articles/{wordpressArticle}', [PastArticlesController::class, 'show'])->whereUlid('wordpressArticle');
     Route::post('sites/{site}/past-articles/{wordpressArticle}/refresh', [PastArticlesController::class, 'refresh'])->whereUlid('wordpressArticle');
 
+    // سئو دکتر: اسکن رایگان سایت و رفع ایرادها (رفع کریدیت می‌خواهد)
+    Route::prefix('sites/{site}/seo-audit')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Api\SeoAuditController::class, 'show']);
+        Route::post('/', [\App\Http\Controllers\Api\SeoAuditController::class, 'start'])->middleware('throttle:6,60');
+        Route::get('issues', [\App\Http\Controllers\Api\SeoAuditController::class, 'issues']);
+        Route::post('fix', [\App\Http\Controllers\Api\SeoAuditController::class, 'fix'])->middleware('throttle:30,1');
+        Route::post('apply', [\App\Http\Controllers\Api\SeoAuditController::class, 'apply'])->middleware('throttle:30,1');
+        Route::post('issues/{issue}/discard', [\App\Http\Controllers\Api\SeoAuditController::class, 'discard'])->whereNumber('issue');
+        Route::post('issues/{issue}/revert', [\App\Http\Controllers\Api\SeoAuditController::class, 'revert'])->whereNumber('issue');
+        Route::post('issues/{issue}/advice', [\App\Http\Controllers\Api\SeoAuditController::class, 'advice'])->whereNumber('issue')->middleware('throttle:30,1');
+        Route::post('autofix', [\App\Http\Controllers\Api\SeoAuditController::class, 'autofix'])->middleware('throttle:6,1');
+        Route::post('autofix/stop', [\App\Http\Controllers\Api\SeoAuditController::class, 'autofixStop'])->middleware('throttle:12,1');
+        Route::post('autofix/revert', [\App\Http\Controllers\Api\SeoAuditController::class, 'autofixRevert'])->middleware('throttle:6,1');
+        Route::post('stop', [\App\Http\Controllers\Api\SeoAuditController::class, 'stop'])->middleware('throttle:10,1');
+        Route::post('plugin/refresh', [\App\Http\Controllers\Api\SeoAuditController::class, 'pluginRefresh'])->middleware('throttle:10,1');
+    });
+
     // به‌روزرسانی مقاله‌ی منتشرشده با داده‌ی سرچ کنسول: ساخت پیشنهاد → پیش‌نمایش → انتشار/برگرداندن
     Route::post('sites/{site}/articles/{article}/refresh', [SearchConsoleInsightsController::class, 'start'])->whereUlid('article');
     Route::prefix('sites/{site}/article-refreshes/{articleRefresh}')->whereUlid('articleRefresh')->group(function () {
@@ -144,6 +167,8 @@ Route::get('tickets', [TicketController::class, 'index']);
         Route::get('/', [ContentChatSessionController::class, 'index']);
         Route::post('/', [ContentChatSessionController::class, 'store']);
         Route::post('/first-message', [ContentChatSessionController::class, 'storeFirstMessage']);
+        // پیام آزاد: تشخیص اینکه گفتگو است، ایده می‌خواهد یا تغییر یک مقاله (مثل تصویر)
+        Route::post('/assistant', [\App\Http\Controllers\Api\ContentChatAssistantController::class, 'reply'])->middleware('throttle:30,1');
         Route::get('/{session}', [ContentChatSessionController::class, 'show']);
         Route::post('/{session}/messages', [ContentChatSessionController::class, 'storeMessage']);
         Route::patch('/{session}/messages/{message}', [ContentChatSessionController::class, 'updateMessage']);
@@ -183,6 +208,10 @@ Route::post('sites/{site}/articles/{article}/regenerate-gallery-image', [Article
     Route::patch('sites/{site}/agent-settings', [AgentSettingsController::class, 'update']);
     Route::post('sites/{site}/agent-settings/run-ideas', [AgentSettingsController::class, 'runIdeasNow']);
     Route::post('sites/{site}/agent-settings/run-articles', [AgentSettingsController::class, 'runArticlesNow']);
+    // کلمات کلیدی دلخواه صاحب سایت (همان فهرست افزونه)؛ اتوماسیون اول برای این‌ها مقاله می‌نویسد
+    Route::get('sites/{site}/manual-keywords', [SiteManualKeywordController::class, 'index']);
+    Route::post('sites/{site}/manual-keywords', [SiteManualKeywordController::class, 'store']);
+    Route::delete('sites/{site}/manual-keywords/{keyword}', [SiteManualKeywordController::class, 'destroy'])->whereNumber('keyword');
 
 
 
@@ -231,8 +260,28 @@ Route::prefix('sites/{site}/page-product-seo')->group(function () {
 
     Route::post('/', [PageProductSeoController::class, 'store']);
     Route::get('/products', [PageProductSeoController::class, 'products']);
+    // concurrent syncs are blocked by the job's unique lock (409), so no throttle is needed
+    Route::post('/products/sync', [PageProductSeoController::class, 'syncProducts']);
+    Route::get('/products/sync', [PageProductSeoController::class, 'syncProductsStatus']);
+    // "refresh product data from the site" (name/price/stock of saved products)
+    Route::post('/products/refresh', [PageProductSeoController::class, 'refreshProducts'])->middleware('throttle:3,10');
+    Route::post('/products/import-category', [PageProductSeoController::class, 'importCategory'])->middleware('throttle:10,1');
     Route::get('/{optimization}', [PageProductSeoController::class, 'show']);
     Route::post('/{optimization}/approve', [PageProductSeoController::class, 'approve']);
+});
+
+// سئوی دسته‌بندی‌ها و برندها (متن صفحه‌ی دسته + عنوان و متای سئو)
+Route::prefix('sites/{site}/category-seo')->group(function () {
+    Route::get('/', [CategorySeoController::class, 'index']);
+    Route::post('/', [CategorySeoController::class, 'store']);
+    Route::get('/terms', [CategorySeoController::class, 'terms']);
+    Route::post('/terms/sync', [CategorySeoController::class, 'syncTerms']);
+    Route::get('/terms/sync', [CategorySeoController::class, 'syncTermsStatus']);
+    Route::get('/terms/{term}/queries', [CategorySeoController::class, 'queries'])->whereNumber('term');
+    Route::get('/{optimization}', [CategorySeoController::class, 'show']);
+    Route::patch('/{optimization}', [CategorySeoController::class, 'update']);
+    Route::post('/{optimization}/approve', [CategorySeoController::class, 'approve']);
+    Route::post('/{optimization}/retry', [CategorySeoController::class, 'retry']);
 });
 
 

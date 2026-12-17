@@ -29,6 +29,12 @@ class ArticlePlannerService
             ->map(fn ($s) => "section_id={$s->id} | position={$s->position} | title=\"{$s->heading}\"")
             ->implode("\n");
 
+        $positions = $article->sections()->pluck('heading', 'position');
+        $images = collect(is_array($article->image_gallery) ? $article->image_gallery : [])
+            ->map(fn ($item, $i) => "gallery_index={$i} | بعد از بخش \"".($positions[$item['after_section'] ?? -1] ?? '?').'" | alt="'.($item['alt'] ?? '').'" | وضعیت='.($item['status'] ?? 'generated'))
+            ->prepend('تصویر شاخص: '.($article->image_url ? 'دارد، alt="'.$article->image_alt.'"' : 'ندارد'))
+            ->implode("\n");
+
         $historyText = collect($history)
             ->map(fn (array $m) => ($m['role'] === 'user' ? 'کاربر' : 'دستیار').': '.$m['content'])
             ->implode("\n");
@@ -47,6 +53,9 @@ class ArticlePlannerService
 - CHANGE_META: نیازمند meta_title و/یا meta_description (هرکدام که کاربر خواسته)
 - REWRITE_ARTICLE: بدون پارامتر اضافه، یعنی تمام section ها باید بازنویسی شوند ولی ساختار حفظ شود. فقط وقتی استفاده کن که کاربر واقعاً کل مقاله را مدنظر دارد، نه یک بخش خاص.
 - CHANGE_TONE: نیازمند tone (توصیف لحن جدید، مثلاً "رسمی‌تر"، "صمیمی‌تر"). به‌صورت پیش‌فرض روی کل مقاله اعمال می‌شود. اگر کاربر صراحتاً فقط لحن یک بخش خاص را خواسته تغییر کند، section_id همان بخش را هم مقداردهی کن تا فقط همان بخش عوض شود؛ در غیر این صورت section_id را null بگذار.
+- EDIT_FEATURED_IMAGE: ساخت دوباره یا ویرایش تصویر شاخص. instruction = توصیف تصویری که کاربر می‌خواهد (موضوع، سبک، چیزی که باید عوض شود).
+- EDIT_GALLERY_IMAGE: ساخت دوباره یا ویرایش یکی از تصاویر بین متن. نیازمند gallery_index (از فهرست «تصاویر فعلی») و instruction.
+- ADD_IMAGE: افزودن تصویر تازه بین متن. نیازمند section_id (تصویر بعد از همین بخش می‌آید) و instruction.
 - SHORTEN_OR_EXPAND_ARTICLE: نیازمند direction ("shorten" یا "expand") و توضیح میزان آن در instruction. به‌صورت پیش‌فرض روی کل مقاله اعمال می‌شود. اگر کاربر صراحتاً فقط یک بخش خاص (مثلاً «بخش آخر»، «نتیجه‌گیری»، یا یک عنوان مشخص) را خواسته کوتاه/بلند شود، section_id همان بخش را هم مقداردهی کن تا فقط همان بخش تغییر کند؛ در غیر این صورت section_id را null بگذار تا کل مقاله شامل شود.
 
 قوانین مهم درباره‌ی تشخیص «یک بخش» در مقابل «کل مقاله»:
@@ -56,6 +65,11 @@ class ArticlePlannerService
 - section_title مخصوص ADD_SECTION است (عنوان بخش جدید) و new_title مخصوص CHANGE_TITLE است (عنوان کل مقاله)؛ این دو را هرگز با هم اشتباه نگیر.
 - برای هر درخواست، حداقل تعداد action لازم را انتخاب کن، نه بیشتر.
 - هرگز متن section، عنوان section، یا محتوای نهایی را در instruction ننویس؛ instruction فقط باید «چه کاری» را توصیف کند نه «متن نهایی چیست».
+
+قوانین تصویر:
+- هر درخواستی درباره‌ی عکس/تصویر/بنر داخل مقاله (بساز، اضافه کن، عوض کن، ویرایش کن، رنگش را تغییر بده، واقعی‌تر کن و...) یک درخواست تغییر مقاله است و باید با EDIT_FEATURED_IMAGE، EDIT_GALLERY_IMAGE یا ADD_IMAGE انجام شود؛ هرگز نگو که نمی‌توانی تصویر بسازی یا کاربر را به بخش دیگری نفرست.
+- «تصویر اصلی/شاخص/کاور» = EDIT_FEATURED_IMAGE. «عکس بین متن/داخل بخش X» اگر آن بخش تصویر دارد = EDIT_GALLERY_IMAGE، وگرنه ADD_IMAGE بعد از همان بخش. «چند تا عکس بین متن بذار» = برای هر تصویر یک ADD_IMAGE روی بخش‌های مختلف (حداکثر ۳).
+- در reply بگو تصویر در حال ساخت است و چند ثانیه تا یک دقیقه طول می‌کشد.
 
 قانون مربوط به پیام‌های نامرتبط:
 - اگر پیام کاربر اصلاً مرتبط با ویرایش/تغییر مقاله نیست (مثلاً سؤال عمومی، گپ‌وگفت، سؤال درباره‌ی خودت، یا هر موضوع بی‌ربط دیگر)، آرایه‌ی actions را کاملاً خالی برگردان و در reply، خودت را به‌عنوان دستیار هوشمند «سئوبات» معرفی کن؛ توضیح بده که وظیفه‌ات کمک به نوشتن، ویرایش و بهینه‌سازی سئوی مقالات همین سایت است (نه پاسخ‌گویی به سؤالات عمومی نامرتبط)، و از کاربر بخواه در صورت تمایل درخواست خودش را در قالب یک تغییر مشخص روی مقاله (مثلاً ویرایش یک بخش، تغییر عنوان، یا افزودن بخش جدید) مطرح کند.
@@ -68,6 +82,9 @@ PROMPT;
 
 ساختار فعلی section های مقاله:
 {$sections}
+
+تصاویر فعلی:
+{$images}
 
 تاریخچه‌ی مکالمه:
 {$historyText}
@@ -96,6 +113,7 @@ PROMPT;
                                             'UPDATE_SECTION', 'ADD_SECTION', 'DELETE_SECTION',
                                             'MOVE_SECTION', 'CHANGE_TITLE', 'CHANGE_META',
                                             'REWRITE_ARTICLE', 'CHANGE_TONE', 'SHORTEN_OR_EXPAND_ARTICLE',
+                                            'EDIT_FEATURED_IMAGE', 'EDIT_GALLERY_IMAGE', 'ADD_IMAGE',
                                         ],
                                     ],
                                     'section_id' => ['type' => ['integer', 'null']],
@@ -108,11 +126,12 @@ PROMPT;
                                     'direction' => ['type' => ['string', 'null']],
                                     'meta_title' => ['type' => ['string', 'null']],
                                     'meta_description' => ['type' => ['string', 'null']],
+                                    'gallery_index' => ['type' => ['integer', 'null']],
                                 ],
                                 'required' => [
                                     'type', 'section_id', 'after_section_id', 'section_title', 'new_title',
                                     'new_position', 'instruction', 'tone', 'direction',
-                                    'meta_title', 'meta_description',
+                                    'meta_title', 'meta_description', 'gallery_index',
                                 ],
                                 'additionalProperties' => false,
                             ],

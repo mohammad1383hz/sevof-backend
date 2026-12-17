@@ -6,6 +6,7 @@ namespace App\Services\AI;
 use App\Models\Article;
 use App\Models\ArticleSection;
 use App\Services\Image\ImageFileName;
+use App\Services\Research\SerpCompetitorService;
 use App\Support\ContentLanguage;
 use App\Support\PersianText;
 use App\Support\PersianWritingSkill;
@@ -102,8 +103,15 @@ PROMPT;
         'has_target_url' => $hasTargetUrl,
     ]);
 
-    // 💰 داده‌ی SERP قبلاً کامل و خام JSON می‌شد؛ حالا فشرده (بدون فیلدهای بی‌مصرف، رشته‌های بلند کوتاه‌شده، URLها دست‌نخورده)
-    $serpBlock = $this->buildSerpBlock($idea->serp_data);
+    // صفحه‌ی اول گوگل و متن چند رقیب اول، همین الان (بدون AI)؛ اگر نشد Brief مثل قبل بدون داده‌ی رقبا ساخته می‌شود
+    $serp = app(SerpCompetitorService::class)->forIdea($idea, $site) ?? $idea->serp_data;
+    $serpBlock = $this->buildSerpBlock($serp);
+    $targetPhrase = trim((string) ($idea->score_breakdown['demand']['phrase'] ?? ''));
+    $recommendedWords = (int) ($serp['recommended_words'] ?? 0);
+    // کلمه‌ی کلیدی‌هایی که مقاله‌های دیگر همین سایت هدف گرفته‌اند؛ دو صفحه با یک کلمه‌ی کلیدی در گوگل رقیب هم می‌شوند
+    $usedKeywords = $this->usedFocusKeywords($article);
+    $relatedUsed = $this->relatedKeywords($usedKeywords, $idea->title.' '.$targetPhrase);
+    $ymyl = self::isYmyl($site->niche.' '.$idea->entity_name.' '.$idea->title);
 
     $internalLinkBlock = $hasTargetUrl
         ? "Internal Link (باید در مقاله استفاده شود):\nURL: {$idea->target_url}\nPage Title: {$idea->target_url_title}"
@@ -116,21 +124,24 @@ PROMPT;
 شما استراتژیست ارشد محتوا و سئو هستید. برای یک مقاله وبلاگ فارسی Brief (نقشه راه) بسازید؛ بر اساس عنوان، Entity، نیچ سایت و داده‌های SERP رقبا.
 قوانین:
 1. audience دقیق و مشخص باشد (مثلاً «مدیران فروشگاه‌های اینترنتی کوچک»، نه «کاربران اینترنت»)، حداکثر یک جمله کوتاه. فرض کن مخاطب آدم معمولیِ همین حوزه است، نه متخصص؛ مگر عنوان صراحتاً تخصصی باشد.
-2. focus_keyword همین‌جا قطعی شود: عبارت کوتاه ۲ تا ۴ کلمه‌ای، طبیعی، پرکاربرد در جستجوی واقعی، هم‌راستا با عنوان و Entity، تماماً با حروف فارسی و همان‌طور که کاربر فارسی‌زبان تایپ می‌کند (مثلاً «هوش مصنوعی» نه «AI»). در مراحل بعد (تیترها، متا) عیناً و بدون تغییر استفاده می‌شود؛ در انتخابش دقت کن.
+2. focus_keyword همین‌جا قطعی شود: اگر «Target Search Phrase» داده شده، همان عبارت جستجوی واقعی است؛ عیناً همان را بگذار (فقط اگر املای فارسی‌اش غلط است درستش کن)، مگر در فهرست «Focus keywords already used» باشد؛ آن‌وقت عبارت مشخص‌تری از خود عنوان بگذار (همان عبارت + کلمه‌ی نیت عنوان). وگرنه عبارت کوتاه ۲ تا ۴ کلمه‌ای، طبیعی، هم‌راستا با عنوان، تماماً با حروف فارسی و همان‌طور که کاربر فارسی‌زبان تایپ می‌کند (مثلاً «هوش مصنوعی» نه «AI»). در مراحل بعد (تیترها، متا) عیناً و بدون تغییر استفاده می‌شود.
 3. search_intent: یکی از informational, commercial, transactional, navigational.
 4. important_topics: حداکثر ۶ مورد، هرکدام یک عبارت کوتاه (حداکثر ۸ کلمه)، نه جمله توضیحی. موضوعاتی که مقاله «حتماً» باید پوشش دهد تا از رقبا کامل‌تر باشد. حداقل یکی «ارزش افزوده‌ی واقعی» باشد: خطای رایج، معیار تصمیم‌گیری، مقایسه یا نکته‌ی عملی که خواننده جای دیگر کمتر می‌بیند.
 4.1. tone: لحن و نوع خطاب در چند کلمه، متناسب با مخاطب و نیچ؛ پیش‌فرض «ساده، صمیمی و کاربردی، خطاب شما». فقط یک نوع خطاب (شما یا تو)، نه ترکیب. لحن رسمی، اداری یا آکادمیک ممنوع.
 4.2. goal: کاری که خواننده بعد از خواندن باید بتواند انجام دهد یا تصمیمی که بگیرد، در یک جمله‌ی کوتاه.
-5. competitor_gaps: حداکثر ۵ مورد، هرکدام یک عبارت کوتاه (حداکثر ۸ کلمه). فقط چیزهایی که مقاله واقعاً می‌تواند بدهد؛ «تجربه‌ی واقعی کاربران»، «مطالعه‌ی موردی»، «آمار اختصاصی» یا «نظر مشتریان» ننویس، چون داده‌اش را نداریم و نویسنده مجبور به ساختن می‌شود. نکاتی که در SERP رقبا پوشش داده نشده یا ضعیف پوشش داده شده. بدون داده SERP، حدس منطقی بر اساس تجربه.
-6. target_word_count: بین ۱۵۰۰ تا ۳۰۰۰، متناسب با intent و عمق موضوع.
+4.3. اگر «Google Page 1» داده شده، important_topics را از تیترهای مشترک رقبای صفحه‌ی اول بساز: موضوعی که بیشتر رقبا پوشش داده‌اند حداقل لازم برای رقابت است و نباید جا بیفتد. search_intent را از نوع صفحه‌های رتبه‌دار بفهم، نه فقط از عنوان.
+5. competitor_gaps: حداکثر ۵ مورد، هرکدام یک عبارت کوتاه (حداکثر ۸ کلمه). اگر تیترهای رقبا داده شده، فقط چیزی که خواننده‌ی این عنوان لازم دارد و در تیترهای رقبا نیست یا فقط یکی‌شان دارد. فقط چیزهایی که مقاله واقعاً می‌تواند بدهد؛ «تجربه‌ی واقعی کاربران»، «مطالعه‌ی موردی»، «آمار اختصاصی» یا «نظر مشتریان» ننویس، چون داده‌اش را نداریم و نویسنده مجبور به ساختن می‌شود. بدون داده‌ی رقبا، حدس منطقی بر اساس تجربه.
+6. target_word_count: اگر «Recommended length» داده شده، دقیقاً همان عدد (حداکثر ۱۰٪ بالا یا پایین)؛ از رقبا خیلی بلندتر نوشتن رتبه نمی‌آورد. وگرنه بین ۱۲۰۰ تا ۲۲۰۰ متناسب با intent. اگر صفحه‌ی اول گوگل بیشتر فروشگاه و صفحه‌ی محصول است (SERP type: commercial)، مقاله یک راهنمای خرید جمع‌وجور و تصمیم‌ساز باشد که خواننده را به صفحه‌ی محصول/دسته‌ی سایت (Internal Link) برساند.
 7. اگر Internal Link داده شده، در internal_link_plan فقط بهترین بخش مقاله (چند کلمه) و یک انکرتکست طبیعی کوتاه (حداکثر ۶ کلمه) پیشنهاد بده و URL را دقیقاً کپی کن. اگر داده نشده، internal_link_plan را null بگذار.
-8. outbound_link_plan: فقط اگر «SERP Data» واقعاً در دسترس است، یکی از URLهای همان داده را که منبع مرجع/اطلاعاتی معتبر است (ترجیحاً ویکی‌پدیا، سایت رسمی نهاد/سازمان، مرجع تخصصی؛ نه صفحه فروش رقیب) کلمه‌به‌کلمه و بدون کوچک‌ترین تغییر کپی کن. اگر SERP Data نبود یا گزینه مناسبی ندیدی، حتماً null. تحت هیچ شرایطی URL نساز یا حدس نزن؛ لینک شکسته به اعتبار سئوی سایت آسیب می‌زند.
+8. outbound_link_plan: اگر «Reference sources» داده شده، اول از همان‌ها انتخاب کن (مرجع بی‌طرف است، رقیب نیست). وگرنه فقط اگر «Google Page 1» یا «SERP Data» واقعاً در دسترس است، یکی از URLهای همان داده را که منبع مرجع/اطلاعاتی معتبر است (ترجیحاً ویکی‌پدیا، سایت رسمی نهاد/سازمان، مرجع تخصصی؛ نه صفحه فروش رقیب) کلمه‌به‌کلمه و بدون کوچک‌ترین تغییر کپی کن. اگر SERP Data نبود یا گزینه مناسبی ندیدی، حتماً null. تحت هیچ شرایطی URL نساز یا حدس نزن؛ لینک شکسته به اعتبار سئوی سایت آسیب می‌زند.
 9. brand_mention_plan: مقاله باید دقیقاً یک اشاره‌ی کوتاه، طبیعی و کاملاً غیرتبلیغاتی به سایت/خدمت/محصول (بر اساس Site Domain، Niche و Summary) داشته باشد. angle: زاویه‌ی بیان در حداکثر یک جمله کوتاه (مثلاً راه‌حل مشکلی که در مقاله مطرح شده) — نه صرفاً «سایت را معرفی کن». best_section: فقط نام بخش (چند کلمه)، نه توضیح. مثل توصیه‌ی صادقانه‌ی یک نویسنده متخصص باشد؛ بدون کلمات اغراق‌آمیز («بهترین»، «فوق‌العاده»، «تضمینی») و بدون CTA فروشنده‌وار.
 10. همه خروجی فارسی. فقط مقادیر schema را برگردان؛ بدون هیچ توضیح، استدلال یا جمله‌ی اضافه قبل/بعد/داخل فیلدها.
 11. اگر User Instructions داده شده، Brief را با آن هم‌راستا کن (مخاطب، لحن، تمرکز)، مگر با دقت و صداقت محتوا در تضاد باشد.
 PROMPT,
             user: implode("\n\n", array_filter([
                 "Article Title: {$idea->title}",
+                $targetPhrase !== '' ? "Target Search Phrase (real Google demand): {$targetPhrase}" : null,
+                $relatedUsed !== [] ? "Focus keywords already used by other articles of this site (never reuse one exactly; target a more specific phrase from this title instead):\n- ".implode("\n- ", $relatedUsed) : null,
                 "Hook: {$idea->hook}",
                 "Entity: {$idea->entity_name} (type: {$idea->entity_type})",
                 "Site Domain: {$site->domain}",
@@ -153,6 +164,15 @@ PROMPT,
         ]);
 
         throw $e;
+    }
+
+    $result['focus_keyword'] = $this->uniqueFocusKeyword((string) ($result['focus_keyword'] ?? ''), (string) $idea->title, $usedKeywords);
+    // با کد تعیین می‌شود، نه مدل: بخش‌ها و انتخاب منبع با قوانین سخت‌گیرانه‌ی سلامت/مالی نوشته می‌شوند
+    $result['ymyl'] = $ymyl;
+
+    // طول از رقبا می‌آید، نه از حدس مدل؛ مدل گاهی عدد را نادیده می‌گیرد
+    if ($recommendedWords > 0 && isset($result['target_word_count'])) {
+        $result['target_word_count'] = (int) max(round($recommendedWords * 0.9), min(round($recommendedWords * 1.1), (int) $result['target_word_count']));
     }
 
     Log::info('ai.article_writer.create_brief.done', [
@@ -795,7 +815,7 @@ PROMPT,
 
         if ($outboundPlan && ! empty($outboundPlan['url']) && $section->type === 'conclusion') {
             $serpDataJson = $idea->serp_data ? json_encode($idea->serp_data, $jsonFlags) : '';
-            $outboundUrlIsVerified = $serpDataJson !== '' && str_contains($serpDataJson, $outboundPlan['url']);
+            $outboundUrlIsVerified = $serpDataJson !== '' && str_contains(rawurldecode($serpDataJson), rawurldecode($outboundPlan['url']));
 
             if ($outboundUrlIsVerified) {
                 $outboundAnchor = $this->cleanAnchor(
@@ -890,6 +910,7 @@ PROMPT,
             empty($keyPoints) ? null : "KEY POINTS (cover each one specifically):\n- ".implode("\n- ", $keyPoints),
             "TARGET WORDS: {$section->target_words} (±15%)",
             $typeInstruction,
+            ! empty($brief['ymyl']) ? self::YMYL_RULES : null,
             $brandBlock,
             $linksBlock,
             $this->userInstructionsBlock($article),
@@ -1091,7 +1112,7 @@ PROMPT,
      *
      * @return array<int, array{image_prompt:string, alt_text:string, after_section:?int}>
      */
-private const FLUX_NO_TEXT_SUFFIX = 'بدون هیچ متن، حروف، عدد، نوشته، لوگو یا واترمارک در تصویر.';
+private const NO_TEXT_SUFFIX = 'بدون هیچ متن، حروف، عدد، نوشته، لوگو یا واترمارک در تصویر.';
 
 /**
      * جایگزین کامل متد generateImagePrompts در ArticleWriterService.
@@ -1129,7 +1150,7 @@ private const FLUX_NO_TEXT_SUFFIX = 'بدون هیچ متن، حروف، عدد�
         $isFluxModel = $modelId !== null && str_contains(strtolower($modelId), 'flux');
 
         $fluxRule = $isFluxModel
-            ? "6. توجه ویژه (مدل تصویر: Flux): این مدل در رندر متن و لوگو داخل تصویر بسیار قوی است و بدون تاکید صریح ممکن است خودسرانه نوشته، عدد، برچسب یا لوگوی برند در تصویر تولید کند. بنابراین در هر image_prompt: (الف) هیچ‌گاه حتی به‌صورت غیرمستقیم به وجود متن/عدد/نوشته/تابلو/برچسب/لوگو اشاره نکن، (ب) دقیقاً همین عبارت را عیناً به انتهای هر image_prompt اضافه کن: «".self::FLUX_NO_TEXT_SUFFIX."»، (ج) تصویر باید دقیقاً مصداق بصری محتوای همان سکشن باشد، نه یک تصویر عمومی و کلی بی‌ربط."
+            ? "6. توجه ویژه (مدل تصویر: Flux): این مدل در رندر متن و لوگو داخل تصویر بسیار قوی است و بدون تاکید صریح ممکن است خودسرانه نوشته، عدد، برچسب یا لوگوی برند در تصویر تولید کند. بنابراین در هر image_prompt: (الف) هیچ‌گاه حتی به‌صورت غیرمستقیم به وجود متن/عدد/نوشته/تابلو/برچسب/لوگو اشاره نکن، (ب) دقیقاً همین عبارت را عیناً به انتهای هر image_prompt اضافه کن: «".self::NO_TEXT_SUFFIX."»، (ج) تصویر باید دقیقاً مصداق بصری محتوای همان سکشن باشد، نه یک تصویر عمومی و کلی بی‌ربط."
             : '';
 
         // ── prompt اختیاری کاربر (فرم تولید یا پرامپت ثابت ایجنت) ──
@@ -1327,20 +1348,8 @@ PROMPT,
             }
 
             // --- Sanitize: هیچ‌وقت به خروجی خام (چه AI، چه کاربر) برای رعایت «بدون متن» اعتماد نکن ---
-            if ($isFluxModel) {
-                $prompt = trim((string) ($image['image_prompt'] ?? ''));
-
-                if ($prompt !== '' && ! str_contains($prompt, 'بدون هیچ متن')) {
-                    Log::warning('ai.article_writer.generate_image_prompts.flux_suffix_missing', [
-                        'article_id' => $article->id,
-                        'index' => $index,
-                    ]);
-
-                    $prompt .= ' '.self::FLUX_NO_TEXT_SUFFIX;
-                }
-
-                $image['image_prompt'] = $prompt;
-            }
+            // gpt-image-2 هم مثل Flux عنوانِ داخل گیومه را روی تصویر می‌نویسد؛ پس برای همه‌ی مدل‌ها
+            $image['image_prompt'] = $this->withNoTextSuffix(trim((string) ($image['image_prompt'] ?? '')));
         }
         unset($image);
 
@@ -1426,17 +1435,23 @@ PROMPT,
                 'error' => $e->getMessage(),
             ]);
 
-            return $fallback;
+            return $this->withNoTextSuffix($fallback);
         }
 
         if ($prompt === '') {
-            return $fallback;
+            return $this->withNoTextSuffix($fallback);
         }
 
         // ضمانت قطعی: عنوان مقاله حتماً در پرامپت نهایی باشد، حتی اگر AI جا انداخته باشد.
-        return mb_strpos($prompt, $title) === false
+        return $this->withNoTextSuffix(mb_strpos($prompt, $title) === false
             ? $prompt.$this->imageTitleClause($article, $language, $isFeatured)
-            : $prompt;
+            : $prompt);
+    }
+
+    /** مدل تصویر عنوانِ داخل گیومه را به‌صورت تیتر روی عکس می‌نویسد؛ دستور صریح «بدون متن» جلویش را می‌گیرد. */
+    private function withNoTextSuffix(string $prompt): string
+    {
+        return $prompt === '' || str_contains($prompt, 'بدون هیچ متن') ? $prompt : $prompt.' '.self::NO_TEXT_SUFFIX;
     }
 
     /** جمله‌ی قطعی «این تصویر برای مقاله‌ی ... است» که وقتی AI عنوان را جا بیندازد به پرامپت اضافه می‌شود. */
@@ -1456,140 +1471,6 @@ PROMPT,
             .'; the main subject must directly depict this topic.';
     }
 
-    /**
-     * مرحله ۵: بازبینی سئوی کل مقاله ترکیب‌شده
-     */
-private function extractOutlineForReview(string $html, int $maxWordsPerBlock = 25, int $maxBlocksPerHeading = 2): string
-{
-    if (trim($html) === '') {
-        return '';
-    }
-
-    libxml_use_internal_errors(true);
-    $dom = new \DOMDocument();
-    $dom->loadHTML(
-        '<?xml encoding="utf-8"?><div>'.$html.'</div>',
-        LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NOBLANKS
-    );
-    libxml_clear_errors();
-
-    $xpath = new \DOMXPath($dom);
-    $nodes = $xpath->query('//h1|//h2|//h3|//h4|//h5|//h6|//p|//li');
-
-    $lines = [];
-    $blocksSinceHeading = 0;
-
-    foreach ($nodes as $node) {
-        $tag = strtolower($node->nodeName);
-        // textContent خودش href/class/style و بقیه attributeها رو کنار می‌ذاره
-        $text = trim(preg_replace('/\s+/u', ' ', $node->textContent));
-
-        if ($text === '') {
-            continue;
-        }
-
-        if (preg_match('/^h([1-6])$/', $tag, $m)) {
-            $lines[] = str_repeat('#', (int) $m[1]).' '.$text;
-            $blocksSinceHeading = 0;
-            continue;
-        }
-
-        if ($blocksSinceHeading >= $maxBlocksPerHeading) {
-            continue; // فقط چند بلوک اول هر بخش رو به‌عنوان نمونه نگه می‌داریم
-        }
-
-        $words = preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY);
-        $snippet = implode(' ', array_slice($words, 0, $maxWordsPerBlock));
-        if (count($words) > $maxWordsPerBlock) {
-            $snippet .= ' …';
-        }
-
-        $lines[] = ($tag === 'li' ? '- ' : '').$snippet;
-        $blocksSinceHeading++;
-    }
-
-    return implode("\n", $lines);
-}
-
-public function reviewArticle(Article $article): array
-{
-    $idea = $article->idea;
-    $rawHtml = (string) $article->content;
-
-    $plainText = trim(preg_replace('/\s+/u', ' ', strip_tags($rawHtml)));
-    $wordCount = $plainText === '' ? 0 : count(preg_split('/\s+/u', $plainText));
-
-    $outline = $this->extractOutlineForReview($rawHtml);
-    if (trim($outline) === '') {
-        // fallback برای متنی که تیتر/پاراگراف استاندارد نداره
-        $outline = mb_substr($plainText, 0, 3000);
-    }
-
-    $briefForReview = array_intersect_key(
-        (array) $article->brief,
-        array_flip(['audience', 'focus_keyword', 'search_intent', 'goal', 'target_word_count', 'important_topics', 'competitor_gaps'])
-    );
-
-    Log::info('ai.article_writer.review_article.start', [
-        'article_id' => $article->id,
-        'content_length_raw' => mb_strlen($rawHtml),
-        'outline_length_sent' => mb_strlen($outline),
-        'word_count' => $wordCount,
-    ]);
-
-    try {
-        $result = $this->chat(
-            model: 'gpt-4o-mini',
-   system: <<<'PROMPT'
-شما ممیز (Auditor) سئو هستید. به‌جای متن کامل مقاله، فقط ساختار تیترها به‌همراه نمونه‌ی کوتاهی از ابتدای هر بخش، و آمار کلی (تعداد کل کلمات، تعداد تیترها) در اختیار شماست.
-مقاله‌هایی که به این مرحله رسیده‌اند از فیلتر اولیه رد شده‌اند، پس فرض پایه این است که کیفیت قابل‌قبول است؛ کار شما فقط پیدا کردن نقاط ضعف واقعی برای بهبود است، نه رد کردن مقاله.
-نمره‌دهی هر معیار (۰ تا ۱۰۰):
-- بازه‌ی معمول نمرات بین ۷۵ تا ۱۰۰ است.
-- به هیچ معیاری کمتر از ۷۵ نده مگر یک مشکل واقعی و مشخص وجود داشته باشد (مثلاً یک important_topic کاملاً غایب، یا عدم تطابق آشکار با search_intent) — نه صرفاً چون می‌شد بهتر نوشت.
-- در بازه‌ی ۷۵ تا ۱۰۰، تفاوت‌های واقعی کیفیت را با فاصله‌ی معنادار نشان بده (مثلاً ۷۸ در برابر ۹۴)، نمرات را روی چند عدد ثابت جمع نکن.
-معیارها:
-- intent_match: تطابق محتوا با هدف جستجو
-- keyword_usage: استفاده طبیعی از کلمه کلیدی و entity (نه کم، نه stuffing)
-- entity_coverage: پوشش کامل موضوعات مرتبط با entity
-- completeness: پوشش important_topics و competitor_gaps از Brief بر اساس تیترها، و تطابق word_count واقعی با target_word_count
-- readability: بر اساس نمونه‌های متن و طول/ساختار پاراگراف‌ها
-- structure: سلسله‌مراتب تیترها و جریان منطقی
-seo_score میانگین وزنی این‌هاست (completeness و intent_match وزن بیشتری دارند) و باید در همان بازه‌ی ۷۵ تا ۱۰۰ باشد مگر مشکل جدی در breakdown مشهود باشد.
-suggestions: حداکثر ۵ مورد، هرکدام حداکثر ۱۲ کلمه، فارسی، مشخص و قابل‌اجرا — حتی وقتی نمره بالاست، پیشنهاد برای بهتر شدن بده.
-فقط مقادیر schema را برگردان؛ بدون هیچ متن توضیحی اضافه.
-PROMPT,
-            user: implode("\n\n", [
-                "Title: {$article->title}",
-                "Entity: {$idea->entity_name}",
-                "Word count: {$wordCount}",
-                "Brief:\n".json_encode($briefForReview, JSON_UNESCAPED_UNICODE),
-                "--- Outline + نمونه‌ی هر بخش ---\n{$outline}",
-            ]),
-            schemaName: 'seo_review',
-            schema: $this->reviewSchema(),
-            temperature: 0.2,
-            timeout: 150,
-            maxTokens: 600,
-            language: ContentLanguage::forSite($article->site),
-        );
-    } catch (Throwable $e) {
-        Log::error('ai.article_writer.review_article.failed', [
-            'article_id' => $article->id,
-            'error' => $e->getMessage(),
-        ]);
-
-        throw $e;
-    }
-
-    Log::info('ai.article_writer.review_article.done', [
-        'article_id' => $article->id,
-        'seo_score' => $result['seo_score'] ?? null,
-        'breakdown' => $result['breakdown'] ?? null,
-        'suggestions_count' => count($result['suggestions'] ?? []),
-    ]);
-
-    return $result;
-}
 
     /**
      * بر اساس دسته‌بندی‌ها و تگ‌های ذخیره‌شده‌ی سایت (sites.categories / sites.tags)
@@ -1910,6 +1791,11 @@ PROMPT,
         // --- شبکه ایمنی نهایی: تضمین می‌کنیم عبارت کلیدی عیناً در meta_title و meta_description وجود داشته باشد
         // (همان چیزی که Yoast/گوگل چک می‌کند).
         $result['focus_keyword'] = trim($result['focus_keyword'] ?? '');
+        $used = $this->usedFocusKeywords($article);
+        if ($plannedKeyword !== '' && $this->keywordUsed($result['focus_keyword'], $used) && ! $this->keywordUsed($plannedKeyword, $used)) {
+            $result['focus_keyword'] = $plannedKeyword;
+        }
+        $result['focus_keyword'] = $this->uniqueFocusKeyword($result['focus_keyword'], (string) $article->title, $used);
         $result['meta_title'] = $this->ensureKeywordPresent($result['meta_title'] ?? '', $result['focus_keyword'], 60);
         $result['meta_description'] = $this->ensureKeywordPresent($result['meta_description'] ?? '', $result['focus_keyword'], 160);
 
@@ -2268,6 +2154,10 @@ PROMPT;
             return 'SERP Data: در دسترس نیست.';
         }
 
+        if (is_array($serp) && isset($serp['results'])) {
+            return $this->googlePageOneBlock($serp);
+        }
+
         if (is_string($serp)) {
             $decoded = json_decode($serp, true);
             $serp = is_array($decoded) ? $decoded : mb_substr($serp, 0, 4000);
@@ -2280,6 +2170,119 @@ PROMPT;
         }
 
         return "SERP Data (competitors):\n".json_encode($compact, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    /** موضوع سلامت، زیبایی، دارو، مالی یا حقوقی که گوگل سخت‌گیرانه می‌سنجد (YMYL). */
+    protected const YMYL_WORDS = ['پزشک', 'بیماری', 'درمان', 'دارو', 'سلامت', 'پوست', 'مو ', 'زیبایی', 'آرایش', 'بهداشت', 'تغذیه', 'رژیم', 'مکمل', 'ویتامین', 'بارداری', 'نوزاد', 'کودک',
+        'دندان', 'چشم', 'قلب', 'دیابت', 'فشار خون', 'سرطان', 'روان', 'افسردگی', 'جراحی', 'لاغری', 'چاقی', 'دمنوش', 'گیاه دارویی', 'طب ', 'آزمایش',
+        'سرمایه‌گذاری', 'سرمایه گذاری', 'بورس', 'ارز دیجیتال', 'رمزارز', 'وام', 'بیمه', 'مالیات', 'حقوقی', 'وکیل', 'قانون', 'طلاق', 'مهاجرت'];
+
+    protected const YMYL_RULES = "YMYL — health / money / legal topic, judged strictly by Google:\n"
+        ."- No cure claims, dosages, guaranteed results or promised returns; say what is generally known and its limits.\n"
+        ."- When the reader's situation can be serious (symptoms, pregnancy, children, chronic illness, large sums, legal risk), tell them plainly to consult a doctor / specialist / lawyer.\n"
+        ."- No invented studies, statistics or expert quotes; if something is uncertain, say it is uncertain.";
+
+    public static function isYmyl(string $text): bool
+    {
+        $text = ' '.str_replace("\u{200c}", ' ', $text).' ';
+
+        foreach (self::YMYL_WORDS as $word) {
+            if (str_contains($text, $word)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** focus_keyword مقاله‌های دیگر همین سایت (نرمال‌شده => متن). */
+    protected function usedFocusKeywords(Article $article): array
+    {
+        return Article::where('website_id', $article->website_id)
+            ->where('id', '!=', $article->id)
+            ->whereNotNull('focus_keyword')
+            ->where('status', '!=', Article::STATUS_FAILED)
+            ->latest('id')
+            ->limit(500)
+            ->pluck('focus_keyword')
+            ->mapWithKeys(fn ($k) => [$this->normalizeKeyword((string) $k) => (string) $k])
+            ->filter(fn ($k, $norm) => $norm !== '')
+            ->all();
+    }
+
+    /** فقط آن‌هایی که با این مقاله کلمه‌ی مشترک دارند به مدل داده می‌شوند (کم‌توکن). */
+    protected function relatedKeywords(array $used, string $text): array
+    {
+        $words = array_filter(explode(' ', $this->normalizeKeyword($text)), fn ($w) => mb_strlen($w) >= 3);
+
+        return array_values(array_slice(array_filter($used, function ($k, $norm) use ($words) {
+            return array_intersect($words, explode(' ', $norm)) !== [];
+        }, ARRAY_FILTER_USE_BOTH), 0, 15));
+    }
+
+    protected function keywordUsed(string $keyword, array $used): bool
+    {
+        $norm = $this->normalizeKeyword($keyword);
+
+        return $norm !== '' && isset($used[$norm]);
+    }
+
+    /** اگر مدل کلمه‌ی کلیدی تکراری داد، خود عنوان (که عبارت جستجوی مشخص همین مقاله است) جایش می‌نشیند. */
+    protected function uniqueFocusKeyword(string $keyword, string $title, array $used): string
+    {
+        if ($keyword !== '' && ! $this->keywordUsed($keyword, $used)) {
+            return $keyword;
+        }
+
+        $fromTitle = trim((string) preg_replace('/\s+/u', ' ', (string) preg_replace('/[؟?!:،,|«»"()]+/u', ' ', $title)));
+        Log::info('ai.article_writer.focus_keyword_deduplicated', ['from' => $keyword, 'to' => $fromTitle]);
+
+        return $fromTitle !== '' ? $fromTitle : $keyword;
+    }
+
+    protected function normalizeKeyword(string $text): string
+    {
+        $text = strtr(mb_strtolower($text), ['ي' => 'ی', 'ك' => 'ک', "\u{200c}" => ' ', 'ۀ' => 'ه', 'أ' => 'ا', 'آ' => 'ا']);
+
+        return trim((string) preg_replace('/\s+/u', ' ', (string) preg_replace('/[^\p{L}\p{N}]+/u', ' ', $text)));
+    }
+
+    /** صفحه‌ی اول واقعی گوگل (SerpCompetitorService) به شکل خوانا و کوتاه برای Brief. URLها کامل می‌مانند (منبع بیرونی از همین‌ها انتخاب می‌شود). */
+    protected function googlePageOneBlock(array $serp): string
+    {
+        $typeLabels = ['article' => 'مقاله', 'other' => 'صفحه', 'shop' => 'فروشگاه/محصول', 'marketplace' => 'مارکت‌پلیس', 'homepage' => 'صفحه‌ی اصلی سایت', 'video' => 'ویدیو', 'forum' => 'انجمن', 'reference' => 'مرجع'];
+        $lines = ["Google Page 1 for «{$serp['query']}» (real results, fetched ".substr((string) $serp['fetched_at'], 0, 10).'):'];
+
+        foreach ($serp['results'] as $r) {
+            // آدرس فارسی decode می‌شود (سه برابر کوتاه‌تر)؛ بررسی لینک بیرونی هم decode‌شده مقایسه می‌کند
+            $line = sprintf('%d. [%s] %s — %s | %s', $r['position'], $typeLabels[$r['type']] ?? $r['type'], $r['title'], $r['link'] ? rawurldecode($r['link']) : $r['domain'], $r['snippet']);
+            if (! empty($r['own'])) {
+                $line .= ' (همین سایت)';
+            }
+            if (! empty($r['words'])) {
+                $line .= " | {$r['words']} کلمه";
+            }
+            $lines[] = $line;
+            if (! empty($r['headings'])) {
+                $lines[] = '   تیترهای این رقیب: '.implode(' / ', $r['headings']);
+            }
+        }
+
+        $lines[] = 'SERP type: '.$serp['serp_type'].' | انواع صفحه‌ها: '.json_encode($serp['types'], JSON_UNESCAPED_UNICODE);
+        if (! empty($serp['recommended_words'])) {
+            $lines[] = 'Recommended length: '.$serp['recommended_words'].' words'.($serp['median_words'] ? " (طول میانه‌ی رقبای خوانده‌شده: {$serp['median_words']})" : ' (صفحه‌ی اول فروشگاهی است)');
+        }
+        if (! empty($serp['references'])) {
+            $lines[] = 'Reference sources (neutral, citable — best choice for outbound_link_plan):';
+            foreach ($serp['references'] as $ref) {
+                $lines[] = '- '.$ref['title'].' — '.rawurldecode($ref['url']).($ref['snippet'] ? ' | '.$ref['snippet'] : '');
+            }
+        }
+        if (! empty($serp['own_position'])) {
+            $lines[] = "این سایت همین الان در جایگاه {$serp['own_position']} همین جستجوست؛ مقاله نباید همان صفحه را تکرار کند، زاویه‌ی تکمیلی بگیرد.";
+        }
+
+        return implode("\n", $lines);
     }
 
     /**
@@ -2608,34 +2611,6 @@ PROMPT;
                 ],
             ],
             'required' => ['sections'],
-            'additionalProperties' => false,
-        ];
-    }
-
-    protected function reviewSchema(): array
-    {
-        $score = ['type' => 'integer'];
-
-        return [
-            'type' => 'object',
-            'properties' => [
-                'seo_score' => $score,
-                'breakdown' => [
-                    'type' => 'object',
-                    'properties' => [
-                        'intent_match' => $score,
-                        'keyword_usage' => $score,
-                        'entity_coverage' => $score,
-                        'completeness' => $score,
-                        'readability' => $score,
-                        'structure' => $score,
-                    ],
-                    'required' => ['intent_match', 'keyword_usage', 'entity_coverage', 'completeness', 'readability', 'structure'],
-                    'additionalProperties' => false,
-                ],
-                'suggestions' => ['type' => 'array', 'items' => ['type' => 'string']],
-            ],
-            'required' => ['seo_score', 'breakdown', 'suggestions'],
             'additionalProperties' => false,
         ];
     }

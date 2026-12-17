@@ -41,7 +41,8 @@ class RewriteUserImagePromptTest extends TestCase
         $writer = Mockery::mock(ArticleWriterService::class)->makePartial();
         $writer->shouldReceive('chat')->once()->andReturn(['image_prompt' => $prompt]);
 
-        $this->assertSame($prompt, $writer->rewriteUserImagePrompt($this->article(), 'انار'));
+        // فقط دستور «بدون متن» اضافه می‌شود؛ وگرنه gpt-image-2 عنوانِ داخل گیومه را روی عکس می‌نویسد
+        $this->assertSame($prompt.' بدون هیچ متن، حروف، عدد، نوشته، لوگو یا واترمارک در تصویر.', $writer->rewriteUserImagePrompt($this->article(), 'انار'));
     }
 
     public function test_generate_prompts_always_go_through_ai_with_user_prompt_title_and_outline(): void
@@ -74,6 +75,7 @@ class RewriteUserImagePromptTest extends TestCase
         $this->assertStringNotContainsString('انار', $images[0]['image_prompt']);
         foreach ($images as $image) {
             $this->assertStringContainsString('چرا موها بعد از آبرسانی زود دوباره خشک می‌شوند', $image['image_prompt']);
+            $this->assertStringEndsWith('بدون هیچ متن، حروف، عدد، نوشته، لوگو یا واترمارک در تصویر.', $image['image_prompt']);
         }
     }
 

@@ -99,6 +99,23 @@ TXT;
         }));
     }
 
+    /** کلمه‌هایی که در فارسی سرِ گروه اسمی می‌آیند («قیمت تعمیر X») و آخر عنوان یعنی ردیف کلمه‌ی کلیدی («X تعمیر قیمت») */
+    private const LEADING_HEADS = ['قیمت', 'هزینه', 'آموزش', 'مقایسه', 'نحوه', 'انواع', 'بهترین', 'راهنما', 'راهنمای', 'مراحل', 'علت', 'علائم', 'معرفی', 'روش'];
+
+    /** قبل از این‌ها، کلمه‌ی سر آخر عنوان درست است («استعلام قیمت»، «بهترین روش»، «راهنمای خرید») */
+    private const HEAD_OK_AFTER = ['استعلام', 'جدول', 'لیست', 'فهرست', 'کاهش', 'محاسبه', 'برآورد', 'افزایش', 'کمترین', 'بهترین', 'راهنمای', 'نکات', 'زمان', 'مرکز', 'آموزش'];
+
+    /** عنوان فارسی که با کلمه‌ی نیت (قیمت، آموزش، بهترین...) تمام شده، یعنی ترتیب کلمه‌ها غلط است: «جارو برقی تعمیر قیمت» */
+    public static function isKeywordSalad(string $title): bool
+    {
+        $words = preg_split('/\s+/u', trim(str_replace(['ي', 'ك', 'أ', '؟', '?', '!', '.'], ['ی', 'ک', 'ا', '', '', '', ''], $title)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $last = end($words);
+
+        return count($words) > 1
+            && in_array(str_replace('آ', 'ا', $last), array_map(fn ($w) => str_replace('آ', 'ا', $w), self::LEADING_HEADS), true)
+            && ! in_array($words[count($words) - 2], self::HEAD_OK_AFTER, true);
+    }
+
     public static function normalize(string $text): string
     {
         $text = str_replace(['ي', 'ك'], ['ی', 'ک'], $text);

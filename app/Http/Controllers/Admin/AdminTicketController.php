@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Mail\TicketReplyMail;
 use App\Models\Admin;
+use App\Models\Subscription;
 use App\Models\Ticket;
 use App\Models\TicketReply;
 use App\Models\TicketReplyAttachment;
@@ -21,9 +22,10 @@ class AdminTicketController extends Controller
         $status = $request->string('status')->toString() ?: null;
 
         $tickets = Ticket::query()
-            ->with('user:id,name,email')
+            ->with(['user:id,name,email,phone', 'latestStaffReply.admin:id,name'])
             ->withCount('replies')
-            ->when($status, fn ($q) => $q->where('status', $status))
+            ->when($status === 'referred', fn ($q) => $q->referredPending())
+            ->when($status && $status !== 'referred', fn ($q) => $q->where('status', $status))
             ->latest('last_reply_at')
             ->latest()
             ->paginate(20)
@@ -32,6 +34,10 @@ class AdminTicketController extends Controller
         return view('admin.tickets.index', [
             'tickets' => $tickets,
             'status' => $status,
+            'counts' => [
+                'open' => Ticket::where('status', 'open')->count(),
+                'referred' => Ticket::referredPending()->count(),
+            ],
         ]);
     }
 
@@ -41,10 +47,64 @@ class AdminTicketController extends Controller
             'replies.user:id,name',
             'replies.admin:id,name',
             'replies.attachments',
-            'user:id,name,email',
+            'user:id,name,email,phone',
+            'referrer:id,name',
         ]);
 
-        return view('admin.tickets.show', ['ticket' => $ticket]);
+        return view('admin.tickets.show', [
+            'ticket' => $ticket,
+            'package' => $this->packageStatus($ticket->user),
+        ]);
+    }
+
+    /**
+     * کارشناس پشتیبانی تیکت را به مدیر اصلی ارجاع می‌دهد
+     */
+    public function refer(Request $request, Ticket $ticket)
+    {
+        $data = $request->validate(['note' => ['nullable', 'string', 'max:2000']]);
+
+        $ticket->update([
+            'referred_at' => now(),
+            'referred_by' => $this->currentStaff($request)->id,
+            'referral_note' => $data['note'] ?? null,
+            'referral_resolved_at' => null,
+        ]);
+
+        return redirect()->route('support.tickets.index')->with('success', "تیکت #{$ticket->id} به مدیر ارجاع شد.");
+    }
+
+    /**
+     * وضعیت پکیج کاربر برای کارشناس: [کلید، عنوان، توضیح]
+     */
+    private function packageStatus(?User $user): array
+    {
+        if (! $user) {
+            return ['none', 'کاربر یافت نشد', null];
+        }
+
+        $active = $user->activeSubscription()->with('plan')->first();
+
+        if ($active?->plan && ! $active->plan->is_free) {
+            return ['active', 'پکیج '.$active->plan->name.' فعال', $active->ends_at ? 'تا '.$active->ends_at->format('Y-m-d') : null];
+        }
+
+        $paid = Subscription::where('user_id', $user->id)
+            ->whereHas('plan', fn ($q) => $q->where('is_free', false))
+            ->with('plan')
+            ->latest()
+            ->first();
+
+        if ($paid) {
+            return ['expired', 'قبلاً پکیج خریده، الان فعال نیست', 'آخرین پکیج: '.($paid->plan->name ?? '—')];
+        }
+
+        return ['none', 'پکیج نخریده', $active?->plan ? 'پلن رایگان '.$active->plan->name : null];
+    }
+
+    private function currentStaff(Request $request): Admin
+    {
+        return Admin::findOrFail($request->session()->get('admin_id'));
     }
 
     public function reply(Request $request, Ticket $ticket)
@@ -76,6 +136,8 @@ class AdminTicketController extends Controller
         $ticket->update([
             'status' => 'answered',
             'last_reply_at' => now(),
+            // پاسخ مدیر یعنی ارجاع رسیدگی شد؛ پاسخ کارشناس ارجاع را باز نگه می‌دارد
+            ...($this->resolvesReferral($admin, $ticket) ? ['referral_resolved_at' => now()] : []),
         ]);
 
         $ticket->loadMissing('user');
@@ -85,11 +147,23 @@ class AdminTicketController extends Controller
         return back()->with('success', 'Your reply was sent.');
     }
 
-    public function close(Ticket $ticket)
+    public function close(Request $request, Ticket $ticket)
     {
-        $ticket->update(['status' => 'closed', 'closed_at' => now()]);
+        $admin = $this->currentStaff($request);
+
+        $ticket->update([
+            'status' => 'closed',
+            'closed_at' => now(),
+            'closed_by' => $admin->id,
+            ...($this->resolvesReferral($admin, $ticket) ? ['referral_resolved_at' => now()] : []),
+        ]);
 
         return back()->with('success', 'Ticket closed.');
+    }
+
+    private function resolvesReferral(Admin $admin, Ticket $ticket): bool
+    {
+        return ! $admin->isSupport() && $ticket->isReferredPending();
     }
 
     /**

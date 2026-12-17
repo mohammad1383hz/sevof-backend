@@ -59,7 +59,7 @@ class ProductSeoIdeaService
         $pool = $this->loadPool($site, $map);
 
         if ($pool->isEmpty()) {
-            throw new RuntimeException('No in-stock, priced products were found in the selected categories.');
+            throw new RuntimeException('No in-stock products were found in the selected categories.');
         }
 
         $sample = $this->samplePool($pool);
@@ -121,8 +121,8 @@ protected function generateIdeasForProducts(Site $site, $products, $categoryName
         ."Products chosen by the user (id|name|price|category), prices in the store's own currency:\n{$productLines}\n\n"
         .'User request: '.($request !== '' ? $request : '(none)');
 
-    // موضوع‌هایی که سایت دارد: مقاله‌های آخر خود سایت + ایده‌های محصول قبلی
-    $user .= $this->historyBlock($site);
+    // موضوع‌هایی که سایت دارد: مقاله‌های نزدیک به همین محصولات + ایده‌های محصول قبلی
+    $user .= $this->historyBlock($site, [...$products->pluck('name')->all(), ...$categoryNames->values()->all()]);
 
     $searchConsole = app(SearchConsoleInsightsService::class)->productIdeaEvidenceBlock(
         $site,
@@ -184,7 +184,7 @@ protected function generateIdeasForProducts(Site $site, $products, $categoryName
 
 == قواعد کیفیت عنوان ==
 - طول عنوان بین ۳۵ تا ۵۵ کاراکتر؛ هرگز بیشتر از ۶۰. بلندتر در نتایج گوگل بریده می‌شود.
-- کلمه‌ی کلیدی اصلی در ابتدای عنوان.
+- کلمه‌ی کلیدی اصلی کامل در عنوان، با ترتیب درست فارسی («قیمت هدست گیمینگ»، نه «هدست گیمینگ قیمت»).
 - فقط از کلماتی استفاده کن که مردم واقعاً جستجو می‌کنند: قیمت، خرید، مقایسه، تفاوت، راهنمای خرید، کدام بهتر است، اصل، مدل‌ها.
 - عنوان باید یک نیت جستجوی روشن داشته باشد (می‌خواهم قیمت بدانم / دو چیز را مقایسه کنم / انتخاب کنم). عنوان مبهم یا انشایی ممنوع.
 - ممنوع: جمله‌های توصیفی و غیرقابل‌جستجو مثل «برای انتخاب بین بودجه و امکانات»، «برای چه کسانی مناسب است»، «شیک و باکیفیت»، «بهترین‌ها در بازار»، «همه‌چیز درباره‌ی...»، «معرفی محصولات».
@@ -236,10 +236,11 @@ PROMPT,
     return $ideas;
 }
 
-/** چند مقاله‌ی آخر خود سایت و آخرین ایده‌های محصول همین سایت، تا AI همان‌ها را دوباره نسازد. */
-protected function historyBlock(Site $site): string
+/** نزدیک‌ترین مقاله‌های خود سایت به این محصولات و آخرین ایده‌های محصول همین سایت، تا AI همان‌ها را دوباره نسازد. */
+protected function historyBlock(Site $site, array $queries = []): string
 {
-    $block = app(TopicHistory::class)->recentPostsBlock($site);
+    $history = app(TopicHistory::class);
+    $block = $history->relatedTitlesBlock($site, $queries, $history->existingTitles($site, includeArticleIdeas: false, includeProductIdeas: false));
     $previous = \App\Models\ProductSeoIdea::where('site_id', $site->id)->latest('id')->limit(15)->pluck('title');
 
     if ($previous->isNotEmpty()) {
@@ -259,19 +260,7 @@ protected function historyBlock(Site $site): string
 protected function dropDuplicateIdeas(Site $site, array $ideas): array
 {
     $history = app(TopicHistory::class);
-    $seen = $history->existingTitleTokens($site, includeArticleIdeas: false);
-    $kept = [];
-
-    foreach ($ideas as $idea) {
-        if ($history->isDuplicate($idea['title'], $seen)) {
-            Log::info('ProductSeoIdeaService: duplicate idea dropped', ['site_id' => $site->id, 'title' => $idea['title']]);
-
-            continue;
-        }
-
-        $seen[] = $history->tokens($idea['title']);
-        $kept[] = $idea;
-    }
+    $kept = $history->dropDuplicates($site, $ideas, $history->existingTitles($site, includeArticleIdeas: false), 'ProductSeoIdeaService');
 
     if ($kept === []) {
         throw new RuntimeException('All suggested topics were duplicates (already on the site or in earlier ideas). Try again or pick other products.');
@@ -473,9 +462,9 @@ protected function pickPrimaryCategory(Site $site, $catIds): int
         $pool = collect();
 
         foreach ($byRoot as $rootId => $catIds) {
+            // قیمت لازم نیست: فروشگاه حضوری (mookanan.com) محصول موجود بدون قیمت دارد
             $rows = SiteProduct::where('site_id', $site->id)
                 ->where('stock_status', 'instock')
-                ->where('price', '>', 0)
                 ->whereIn('category_id', $catIds)
                 ->latest('id')
                 ->limit($perRoot)
@@ -534,8 +523,13 @@ protected function pickPrimaryCategory(Site $site, $catIds): int
             ."Store products in stock (id|name|price|category), prices in the store's own currency:\n{$productLines}\n\n"
             .'User request: '.($request !== '' ? $request : '(none)');
 
-        // موضوع‌هایی که سایت دارد: مقاله‌های آخر خود سایت + ایده‌های محصول قبلی
-        $user .= $this->historyBlock($site);
+        $noPrices = ! collect($sample)->contains(fn ($p) => $p['price'] > 0);
+        if ($noPrices) {
+            $user .="\n\nThis store lists NO prices (sold in person / price on inquiry). For the price slot write a buying_guide by budget or quality level instead; never put «قیمت» in a title.";
+        }
+
+        // موضوع‌هایی که سایت دارد: مقاله‌های نزدیک به همین دسته‌ها + ایده‌های محصول قبلی
+        $user .= $this->historyBlock($site, [...$selected->pluck('name')->all(), ...collect($sample)->pluck('name')->all()]);
 
         $searchConsole = app(SearchConsoleInsightsService::class)->productIdeaEvidenceBlock(
             $site,
@@ -579,7 +573,7 @@ protected function pickPrimaryCategory(Site $site, $catIds): int
 شما سردبیر ارشد سئو و متخصص محتوای فروشگاه اینترنتی هستید. با توجه به فهرست «واقعی» محصولات فروشگاه، دقیقاً ۳ ایده مقاله بساز؛ ایده‌هایی که کاربر واقعاً در گوگل جستجو می‌کند و به فروش همین محصولات کمک می‌کند.
 
 قواعد عنوان:
-- فارسی روان و طبیعی، حداکثر ۶۰ کاراکتر، با کلمه‌ی کلیدی اصلی در ابتدای عنوان.
+- فارسی روان و طبیعی، حداکثر ۶۰ کاراکتر، با کلمه‌ی کلیدی اصلی کامل در عنوان و ترتیب درست فارسی (کلمه‌ی نیت مثل قیمت، خرید، مقایسه قبل از موضوع؛ «قیمت فندک زیپو»، نه «فندک زیپو قیمت»).
 - کلمه‌ی کلیدی باید نوع، برند یا مدل مشخصی باشد که در محصولات داده‌شده هست (مثلاً «فندک زیپو»، نه فقط «فندک»).
 - عبارت‌های کلی و پرکننده ممنوع: «شیک و باکیفیت»، «بهترین‌ها در بازار»، «همه‌چیز درباره‌ی...»، «معرفی محصولات».
 - نام فروشگاه یا دامنه را در عنوان نیاور.
@@ -621,7 +615,7 @@ PROMPT,
 
             $ideas[] = [
                 'title' => $title,
-                'content_style' => in_array($idea['content_style'] ?? '', self::STYLES, true)
+                'content_style' => in_array($idea['content_style'] ?? '', self::STYLES, true) && ! ($noPrices && $idea['content_style'] === 'price')
                     ? $idea['content_style']
                     : 'buying_guide',
                 'focus_keyword' => trim((string) ($idea['focus_keyword'] ?? '')),
@@ -776,7 +770,7 @@ PROMPT,
     }
 
     /**
-     * جستجوی محصولات موجود و قیمت‌دار بر اساس کلیدواژه، فقط داخل دسته‌های انتخابی و زیردسته‌هایشان.
+     * جستجوی محصولات موجود (با یا بدون قیمت) بر اساس کلیدواژه، فقط داخل دسته‌های انتخابی و زیردسته‌هایشان.
      * همه‌ی کلمات کلیدواژه باید در نام محصول باشند (نه لزوماً کنار هم).
      */
     protected function searchDatabaseByKeyword(Site $site, string $keyword, array $used, array $map, $existing)
@@ -789,7 +783,6 @@ PROMPT,
 
         $query = SiteProduct::where('site_id', $site->id)
             ->where('stock_status', 'instock')
-            ->where('price', '>', 0)
             ->whereIn('category_id', array_keys($map));
 
         foreach ($tokens as $token) {

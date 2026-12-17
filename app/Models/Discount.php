@@ -31,6 +31,9 @@ class Discount extends Model
             'is_active'         => 'boolean',
             'activated_at'      => 'datetime',
             'expires_at'        => 'datetime',
+            'period_months'     => 'integer',
+            'max_uses'          => 'integer',
+            'used_count'        => 'integer',
         ];
     }
 
@@ -70,7 +73,8 @@ class Discount extends Model
     {
         return $this->is_active
             && ! $this->isPendingActivation()
-            && ! $this->isExpired();
+            && ! $this->isExpired()
+            && ($this->max_uses === null || $this->used_count < $this->max_uses);
     }
 
     // فعال‌سازی تخفیف با لاگین کاربر (idempotent - اگه قبلاً فعال شده دوباره کاری نمی‌کنه)

@@ -110,6 +110,18 @@ class SiteCrawlerService
         $this->cookies = new CookieJar();
         $this->storefrontUnlockTried = false;
 
+        // صفحه‌ی اصلی فقط <meta refresh> به نسخه‌ی زبانی است (bordarshib.com → /fa/): خزش از همان مقصد
+        try {
+            $start = $this->fetchPage($baseUrl, $userAgent, $timeout);
+            $target = self::metaRefreshTarget((string) ($start['body'] ?? ''), $baseUrl);
+            if ($target !== null) {
+                Log::info('[Crawler] صفحه‌ی اصلی به آدرس دیگری refresh می‌شود؛ خزش از آن', ['from' => $baseUrl, 'to' => $target]);
+                $baseUrl = $target;
+            }
+        } catch (Throwable $e) {
+            // خطای همین یک درخواست؛ خزش عادی ادامه می‌دهد و خودش خطا را ثبت می‌کند
+        }
+
         Log::info('[Crawler] شروع کراول', [
             'base_url' => $baseUrl,
             'host' => $host,
@@ -186,6 +198,12 @@ class SiteCrawlerService
         if ($pages === []) {
             Log::error('[Crawler] هیچ صفحه‌ای دریافت نشد', ['base_url' => $baseUrl]);
             throw new RuntimeException('We couldn\'t fetch any pages from the site.');
+        }
+
+        // صفحه‌های خالی (مثل «Redirecting...») بدون منو: AI حوزه را از اسم دامنه حدس می‌زد (farmaniangallery → گالری هنری)
+        if ($this->navigationTree === null && collect($pages)->every(fn ($p) => $p['content'] === '' && $p['headings'] === [])) {
+            Log::error('[Crawler] صفحه‌ها بدون محتوا و منو بودند', ['base_url' => $baseUrl, 'titles' => array_column($pages, 'title')]);
+            throw new RuntimeException('محتوای سایت قابل خواندن نبود (صفحه‌ها خالی یا در حال ریدایرکت بودند). چند دقیقه بعد دوباره تلاش کنید.');
         }
 
         Log::info('[Crawler] کراول تمام شد', [
@@ -313,7 +331,17 @@ class SiteCrawlerService
         $document->loadHTML('<?xml encoding="UTF-8">'.$html);
         $xpath = new DOMXPath($document);
 
-        $title = trim($document->getElementsByTagName('title')->item(0)?->textContent ?? '');
+        // بخش المنتوری که روی هر سه دستگاه مخفی است را هیچ بازدیدکننده‌ای نمی‌بیند؛ اغلب محتوای قدیمی سایت قبلی است
+        // (iranshifa: سایت سقف عرشه با بخش مخفی عربی کاشت مو → زبان عربی و Entityهای پزشکی)
+        $hiddenEverywhere = '//*['.implode(' and ', array_map(
+            fn ($device) => "contains(concat(' ', normalize-space(@class), ' '), ' elementor-hidden-{$device} ')",
+            ['desktop', 'tablet', 'mobile'],
+        )).']';
+        foreach (iterator_to_array($xpath->query($hiddenEverywhere)) as $node) {
+            $node->parentNode?->removeChild($node);
+        }
+
+        $title =trim($document->getElementsByTagName('title')->item(0)?->textContent ?? '');
         $metaDescription = '';
 
         foreach ($document->getElementsByTagName('meta') as $meta) {
@@ -334,6 +362,12 @@ class SiteCrawlerService
         }
 
         $bodyText = $this->extractBodyTextExcludingNavAndFooter($xpath, $document);
+
+        // سایت Laravel/Inertia (azarhoney.ir): HTML فقط یک <div id="app" data-page="{json}"> خالی است و متن را JS می‌سازد
+        $inertia = $bodyText === '' ? $xpath->query('//*[@data-page]')->item(0) : null;
+        if ($inertia instanceof \DOMElement) {
+            $bodyText = self::inertiaText($inertia->getAttribute('data-page'));
+        }
 
         $content = [
             'url' => $url,
@@ -381,6 +415,64 @@ class SiteCrawlerService
     }
 
     /**
+     * آدرس مقصد صفحه‌ای که فقط <meta http-equiv="refresh"> است (صفحه‌ی کوچک، همان دامنه)؛ وگرنه null.
+     * طرح https آدرس اصلی حفظ می‌شود حتی اگر refresh به http اشاره کند.
+     */
+    public static function metaRefreshTarget(string $html, string $baseUrl): ?string
+    {
+        if ($html === '' || strlen($html) > 5000
+            || ! preg_match('/<meta[^>]+http-equiv=["\']?refresh["\']?[^>]*content=["\']?\s*\d+\s*;\s*url=([^"\'>\s]+)/i', $html, $m)) {
+            return null;
+        }
+
+        $target = trim(html_entity_decode($m[1]), '\'"');
+        if (! preg_match('#^https?://#i', $target)) {
+            $origin = (parse_url($baseUrl, PHP_URL_SCHEME) ?: 'https').'://'.parse_url($baseUrl, PHP_URL_HOST);
+            $target = $origin.'/'.ltrim($target, '/');
+        }
+
+        $host = fn (string $u) => preg_replace('/^www\./', '', strtolower((string) parse_url($u, PHP_URL_HOST)));
+        if ($host($target) === '' || $host($target) !== $host($baseUrl)) {
+            return null;
+        }
+
+        if (str_starts_with(strtolower($baseUrl), 'https://')) {
+            $target = preg_replace('#^http://#i', 'https://', $target);
+        }
+
+        return rtrim($target, '/') === rtrim($baseUrl, '/') ? null : rtrim($target, '/').'/';
+    }
+
+    /** متن خواندنی props صفحه‌ی Inertia؛ مسیرها، توکن‌ها و آدرس‌ها کنار گذاشته می‌شوند. */
+    public static function inertiaText(string $json): string
+    {
+        $page = json_decode($json, true);
+        $lines = [];
+        $walk = function ($value, $key) use (&$walk, &$lines) {
+            if (in_array($key, ['ziggy', 'errors', 'csrfToken', 'flash', 'auth', 'routes'], true)) {
+                return;
+            }
+
+            if (is_array($value)) {
+                foreach ($value as $k => $v) {
+                    $walk($v, $k);
+                }
+
+                return;
+            }
+
+            $text = is_string($value) ? trim((string) preg_replace('/\s+/u', ' ', strip_tags(html_entity_decode($value)))) : '';
+            // متن واقعی: حرف دارد و دست‌کم دو کلمه است؛ آدرس، مسیر فایل و کد نیست
+            if (mb_strlen($text) >= 8 && str_contains($text, ' ') && preg_match('/\p{L}{2}/u', $text) && ! preg_match('#^(https?:|/|[\w.-]+\.(?:jpe?g|png|webp|svg)$)#i', $text)) {
+                $lines[$text] = true;
+            }
+        };
+        $walk(is_array($page) ? ($page['props'] ?? $page) : [], null);
+
+        return Str::limit(implode("\n", array_keys($lines)), 4000, '');
+    }
+
+    /**
      * متن body را طوری استخراج می‌کند که محتوای منو/ناوبار و فوتر داخلش
      * تکرار نشود (چون همان اطلاعات از طریق navigation_tree جداگانه و
      * دقیق‌تر در اختیار AI قرار می‌گیرد). این کار هم از تکرار بی‌فایده‌ی
@@ -394,11 +486,12 @@ class SiteCrawlerService
             return '';
         }
 
+        // body/html کنار گذاشته می‌شوند: کلاس body مثل «pls-mobile-bottom-navbar» (farmaniangallery) کل متن را حذف می‌کرد
         $query = './/text()'
             .'[not(ancestor::nav)]'
             .'[not(ancestor::footer)]'
-            .'[not(ancestor::*[contains(@class,"nav") or contains(@class,"menu") or contains(@class,"footer")])]'
-            .'[not(ancestor::*[contains(@id,"nav") or contains(@id,"menu") or contains(@id,"footer")])]'
+            .'[not(ancestor::*[not(self::body or self::html)][contains(@class,"nav") or contains(@class,"menu") or contains(@class,"footer")])]'
+            .'[not(ancestor::*[not(self::body or self::html)][contains(@id,"nav") or contains(@id,"menu") or contains(@id,"footer")])]'
             .'[not(ancestor::script)]'
             .'[not(ancestor::style)]';
 
@@ -413,7 +506,10 @@ class SiteCrawlerService
             $buffer .= ' '.$textNode->textContent;
         }
 
-        return $this->cleanText($buffer);
+        // wrapper کل صفحه با کلاس nav/menu (مثل offcanvas-wrapper) همه‌چیز را حذف می‌کند؛ متن کامل بهتر از هیچ است
+        $text = $this->cleanText($buffer);
+
+        return $text !== '' ? $text : $this->cleanText($bodyNode->textContent);
     }
 
     /**

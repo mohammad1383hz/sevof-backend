@@ -43,6 +43,11 @@ class ProductContentSanitizer
             return '';
         }
 
+        // سرور بدون افزونه‌ی dom (پکیج php-xml): به‌جای Server Error، پاک‌سازی بدون DOM
+        if (! class_exists(\DOMDocument::class)) {
+            return self::htmlWithoutDom($html);
+        }
+
         $map = [0x80, 0x10FFFF, 0, 0x1FFFFF];
         $encoded = mb_encode_numericentity($html, $map, 'UTF-8');
 
@@ -70,6 +75,27 @@ class ProductContentSanitizer
         $out = (string) preg_replace('#<(p|li|h2|h3|strong|em|b|i)>\s*</\1>#u', '', $out);
 
         return trim($out);
+    }
+
+    /**
+     * همان whitelist بدون DOM: تگ‌های خطرناک با محتوا حذف، بقیه‌ی غیرمجازها باز، و همه‌ی attributeها پاک.
+     * shortcut: HTML خیلی بدشکل را به خوبیِ DOM مرتب نمی‌کند؛ با نصب php-xml روی سرور مسیر DOM استفاده می‌شود.
+     */
+    public static function htmlWithoutDom(string $html): string
+    {
+        $drop = implode('|', self::DROP_TAGS);
+        $html = (string) preg_replace("#<({$drop})\b[^>]*>.*?</\\1\s*>#isu", '', $html);
+        $html = (string) preg_replace("#<({$drop})\b[^>]*/?>#iu", '', $html); // باز بدون بسته
+        $html = (string) preg_replace('#<!--.*?-->#su', '', $html);
+
+        $html = strip_tags($html, self::ALLOWED_TAGS);
+
+        // تگ‌های باقی‌مانده فقط مجازها هستند؛ attributeها (onclick/style/href/...) حذف می‌شوند
+        $allowed = implode('|', self::ALLOWED_TAGS);
+        $html = (string) preg_replace("#<(/?)({$allowed})\b[^>]*>#iu", '<$1$2>', $html);
+        $html = (string) preg_replace('#<(p|li|h2|h3|strong|em|b|i)>\s*</\1>#u', '', $html);
+
+        return trim($html);
     }
 
     private static function cleanNode(\DOMNode $node): void
@@ -310,6 +336,118 @@ class ProductContentSanitizer
         $pattern = '/'.preg_quote(self::FAQ_START, '/').'.*?'.preg_quote(self::FAQ_END, '/').'/su';
 
         return trim((string) preg_replace($pattern, '', $descriptionHtml));
+    }
+
+    /** تیترهایی که شروع بخش سوالات متداول نوشته‌ی خود فروشنده‌اند. */
+    // «سوال‌های رایج» (shikkhaba.com) هم: «ها/های» با نیم‌فاصله، فاصله یا چسبیده
+    public const FAQ_HEADING_RE = '/س(?:وا|ؤا)ل(ات|[\s‌]?های?)?\s*(متداول|رایج|پرتکرار|شما)|پرسش(\s|‌)?(ها|های)?\s*(متداول|رایج|پرتکرار)|پرسش\s*و\s*پاسخ|سوال\s*و\s*جواب|\bfaq\b/iu';
+
+    /**
+     * پرسش و پاسخ‌هایی که الان روی صفحه است: بلوک FAQ یوتیکس و بخش «سوالات متداول» خود فروشنده.
+     * تا AI همان‌ها را اصلاح کند، نه اینکه چند سوال کلی تازه ته متن اضافه کند.
+     *
+     * @return list<array{question:string,answer:string}>
+     */
+    public static function existingFaq(string $descriptionHtml, int $max = 10): array
+    {
+        $html = '';
+
+        if (preg_match('/'.preg_quote(self::FAQ_START, '/').'(.*?)'.preg_quote(self::FAQ_END, '/').'/su', $descriptionHtml, $m)) {
+            $html .= $m[1];
+        }
+
+        $span = self::sellerFaqSpan(self::stripFaqBlock($descriptionHtml));
+
+        if ($span !== null) {
+            $html .= "\n".$span[2];
+        }
+
+        $items = [];
+        $current = null;
+
+        preg_match_all('#<(h[1-6]|p|li|div|dt|dd)\b[^>]*>(.*?)</\1>#isu', $html, $blocks, PREG_SET_ORDER);
+
+        foreach ($blocks as $block) {
+            $inner = $block[2];
+            $answerPart = '';
+
+            // <p><strong>سوال؟</strong><br>پاسخ</p>
+            if (preg_match('#^\s*<(strong|b)\b[^>]*>(.*?)</\1>(.*)$#isu', $inner, $s) && preg_match('/[?؟]\s*$/u', self::plainLine($s[2]))) {
+                $inner = $s[2];
+                $answerPart = $s[3];
+            }
+
+            $text = self::plainLine($inner);
+
+            if ($text === '' || preg_match(self::FAQ_HEADING_RE, $text) && mb_strlen($text) < 60) {
+                continue;
+            }
+
+            if (preg_match('/[?؟]\s*$/u', $text) && mb_strlen($text) <= 300) {
+                if ($current && $current['answer'] !== '') {
+                    $items[] = $current;
+                }
+                $current = ['question' => $text, 'answer' => self::plainLine($answerPart)];
+            } elseif ($current) {
+                $current['answer'] = trim($current['answer'].' '.$text);
+            }
+        }
+
+        if ($current && $current['answer'] !== '') {
+            $items[] = $current;
+        }
+
+        return self::faq($items, $max);
+    }
+
+    /** بخش «سوالات متداول» نوشته‌ی فروشنده را حذف می‌کند (وقتی نسخه‌ی اصلاح‌شده‌اش جایگزین می‌شود). */
+    public static function stripSellerFaq(string $html): string
+    {
+        $span = self::sellerFaqSpan($html);
+
+        return $span === null ? $html : trim(substr($html, 0, $span[0]).substr($html, $span[0] + $span[1]));
+    }
+
+    /**
+     * محدوده‌ی بخش سوالات متداول فروشنده: از تیتر «سوالات متداول» تا اولین تیتر هم‌سطح یا بالاتر
+     * که خودش سوال نیست (یا انتهای متن).
+     *
+     * @return array{0:int,1:int,2:string}|null [شروع، طول، HTML]
+     */
+    private static function sellerFaqSpan(string $html): ?array
+    {
+        preg_match_all('#<(h[1-6]|p|strong|b)\b[^>]*>(.*?)</\1>#isu', $html, $heads, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+
+        foreach ($heads as $i => $head) {
+            $text = self::plainLine($head[2][0]);
+
+            if (mb_strlen($text) >= 60 || ! preg_match(self::FAQ_HEADING_RE, $text)) {
+                continue;
+            }
+
+            $tag = strtolower($head[1][0]);
+            $level = $tag[0] === 'h' ? (int) $tag[1] : 3;
+            $start = $head[0][1];
+            $end = strlen($html);
+
+            if (preg_match_all('#<h([1-6])\b[^>]*>(.*?)</h\1>#isu', $html, $next, PREG_SET_ORDER | PREG_OFFSET_CAPTURE, $start + strlen($head[0][0]))) {
+                foreach ($next as $n) {
+                    if ((int) $n[1][0] <= $level && ! preg_match('/[?؟]\s*$/u', self::plainLine($n[2][0]))) {
+                        $end = $n[0][1];
+                        break;
+                    }
+                }
+            }
+
+            // اگر تیتر داخل <p><strong> است، خود <p> را هم بگیر تا تگ نیمه‌کاره نماند
+            if (in_array($tag, ['strong', 'b'], true) && preg_match('#<p\b[^>]*>\s*$#i', substr($html, 0, $start), $p)) {
+                $start -= strlen($p[0]);
+            }
+
+            return [$start, $end - $start, substr($html, $start, $end - $start)];
+        }
+
+        return null;
     }
 
     /** FAQ را (جایگزین بلوک قبلی) به انتهای توضیحات اضافه می‌کند؛ همان کاری که پلاگین سمت وردپرس می‌کند. */

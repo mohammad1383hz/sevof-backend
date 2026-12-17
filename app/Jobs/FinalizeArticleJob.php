@@ -6,6 +6,7 @@ use App\Models\Article;
 use App\Models\ArticleSection;
 use App\Services\AI\ArticleWriterService;
 use App\Services\SubscriptionService;
+use App\Support\RankMathChecks;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
@@ -78,24 +79,9 @@ class FinalizeArticleJob implements ShouldQueue
         $this->article->update([
             'content' => $content,
             'word_count' => $wordCount,
-            'status' => Article::STATUS_REVIEWING,
         ]);
 
-        if (is_null($this->article->seo_reviewed_at) && $subscriptionService->hasAvailableCredit($this->article->site->user)) {
-            try {
-                $review = $writer->reviewArticle($this->article);
-
-                // ذخیره‌ی فوری با چند بار تلاش داخلی؛ seo_reviewed_at فقط بعد از
-                // موفقیت کامل ست می‌شود.
-                retry(3, fn () => $this->article->update([
-                    'seo_score' => min(100, max(0, (int) ($review['seo_score'] ?? 0))),
-                    'seo_review' => $review,
-                    'seo_reviewed_at' => now(),
-                ]), 200);
-            } catch (Throwable $exception) {
-                report($exception);
-            }
-        }
+        $this->ensureKeywordInImageAlts();
 
         if (empty($this->article->wp_category_id)) {
             $taxonomy = $writer->determineCategoryAndTags($this->article);
@@ -118,7 +104,7 @@ class FinalizeArticleJob implements ShouldQueue
 
         if ($this->article->source === Article::SOURCE_AGENT) {
             if ($imagesOk) {
-                PublishArticleJob::dispatch($this->article, 'publish');
+                PublishArticleJob::dispatch($this->article, 'auto');
             } else {
                 Log::warning('FinalizeArticleJob: auto-publish skipped, images not valid', [
                     'article_id' => $this->article->id,
@@ -129,8 +115,31 @@ class FinalizeArticleJob implements ShouldQueue
         }
     }
 
+    /** alt تصویر شاخص و اولین تصویر بین متن باید کلمه کلیدی را داشته باشند (آزمون Rank Math). */
+    protected function ensureKeywordInImageAlts(): void
+    {
+        $keyword = $this->article->focus_keyword;
+        $gallery = is_array($this->article->image_gallery) ? $this->article->image_gallery : [];
+
+        foreach ($gallery as $i => $item) {
+            if (is_array($item) && ($item['status'] ?? 'generated') === 'generated') {
+                $gallery[$i]['alt'] = RankMathChecks::altWithKeyword($item['alt'] ?? null, $keyword);
+                break;
+            }
+        }
+
+        $this->article->update([
+            'image_alt' => RankMathChecks::altWithKeyword($this->article->image_alt, $keyword),
+            'image_gallery' => $gallery === [] ? $this->article->image_gallery : $gallery,
+        ]);
+    }
+
     protected function imageState(): string
     {
+        if ((int) $this->article->image_count === 0) {
+            return 'ok'; // مقاله‌ی بدون تصویر به خواست کاربر
+        }
+
         $status = $this->article->image_status;
 
         if (! $status || $status === Article::IMAGE_STATUS_PENDING || $status === 'generating') {

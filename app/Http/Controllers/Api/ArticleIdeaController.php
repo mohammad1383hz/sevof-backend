@@ -160,7 +160,7 @@ public function retry(Request $request, Site $site, SubscriptionService $subscri
 
     match ($failedStep) {
         'connecting_sources', 'analyzing_keywords' => FetchEntityKeywordsJob::dispatch($site, $batch, $mode, $prompt, $entityName, $entityScope),
-        'generating_ideas' => GenerateArticleIdeasJob::dispatch($site, $batch, $mode, $prompt, $entityName, $entityScope),
+        'generating_ideas', 'checking_duplicates', 'scoring_ideas' => GenerateArticleIdeasJob::dispatch($site, $batch, $mode, $prompt, $entityName, $entityScope),
         // 'scoring_ideas'    => ScoreArticleIdeasJob::dispatch($site, $batch),
         default            => FetchEntityKeywordsJob::dispatch($site, $batch, $mode, $prompt, $entityName, $entityScope),
     };
@@ -257,6 +257,11 @@ public function update(Request $request, Site $site, \App\Models\ArticleIdea $id
             ->unique(fn (array $link) => mb_strtolower(trim($link['url'])))
             ->values()
             ->all();
+    }
+
+    // روشن یا خاموش کردن سوییچ اتوماسیون یعنی صاحب سایت این موضوع را بررسی کرده (تأیید یا رد)
+    if (array_key_exists('autopilot_excluded', $validated)) {
+        $validated['awaiting_approval'] = false;
     }
 
     DB::transaction(function () use ($idea, $validated, $relatedLinks) {

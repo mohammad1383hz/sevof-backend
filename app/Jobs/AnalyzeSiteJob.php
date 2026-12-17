@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Jobs\Products\SyncSiteProductsJob;
 use App\Models\Site;
+use App\Models\SiteProduct;
 use App\Models\WebsiteEntity;
 use App\Services\AI\SiteAnalysisService;
 use App\Services\Crawler\SiteCrawlerService;
@@ -61,7 +62,9 @@ $this->site->update([
     'niche' => $aiResponse['niche'],
     'summary' => $aiResponse['summary'],
     'keywords' => $aiResponse['keywords'] ?? [],
-    'is_shop' => (bool) ($aiResponse['is_shop'] ?? false),
+    // آنالیز دوباره نباید فروشگاه ووکامرسی را که محصولاتش همگام شده، غیرفروشگاهی کند
+    'is_shop' => (bool) ($aiResponse['is_shop'] ?? false)
+        || ($this->site->is_woocommerce && SiteProduct::where('site_id', $this->site->id)->exists()),
     // زبان نهایی (کد ISO) که SiteAnalysisService از ترکیب محتوا + lang سایت + AI تشخیص داده
     'language' => $aiResponse['language'] ?? \App\Support\ContentLanguage::DEFAULT,
     'language_confidence' => $aiResponse['language_confidence'] ?? null,

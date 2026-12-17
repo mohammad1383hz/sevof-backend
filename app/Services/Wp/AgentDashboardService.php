@@ -4,6 +4,7 @@ namespace App\Services\Wp;
 
 use App\Models\AgentSetting;
 use App\Models\Article;
+use App\Models\EntityKeyword;
 use App\Models\Plan;
 use App\Models\ProductArticle;
 use App\Models\Site;
@@ -87,6 +88,23 @@ class AgentDashboardService
 
     public function keywords(Site $site, int $limit = 20): array
     {
+        // کلمات واقعی تحقیق‌شده‌ی همه‌ی دسته‌ها (نوبتی از هر دسته)، نه فقط نام دسته‌های ایده‌ها
+        $researched = EntityKeyword::where('site_id', $site->id)
+            ->where('is_manual', false)
+            ->orderByDesc('total_relevance')
+            ->get(['entity_name', 'base_keyword'])
+            ->groupBy('entity_name')
+            ->map(fn ($rows) => $rows->pluck('base_keyword')->values());
+
+        if ($researched->isNotEmpty()) {
+            $out = collect();
+            for ($i = 0; $out->count() < 60 && $researched->contains(fn ($list) => $list->has($i)); $i++) {
+                $researched->each(fn ($list) => $list->has($i) && $out->push($list[$i]));
+            }
+
+            return $out->unique()->take(60)->values()->all();
+        }
+
         return $site->articleIdeas()
             ->orderByDesc('priority')
             ->limit($limit)
@@ -133,20 +151,28 @@ class AgentDashboardService
             ->orderBy('price')
             ->first();
 
+        // اشتراک ۳ یا ۶ ماهه کریدیت، قیمت و تخفیف کل همان دوره را دارد، نه عدد ماهانه‌ی پلن
+        $months = max(1, (int) ($subscription?->period_months ?: 1));
+
         return [
             'plan_id'              => $subscription?->plan_id,
+            'plan_name'            => $plan?->name,
             'is_free'              => (bool) ($plan?->is_free ?? true),
-            'credit_used'          => (int) ($subscription?->credit_used ?? 0),
-            'credit_limit'         => (float) ($plan?->credit ?? 0),
-            'price'                => (int) ($plan?->final_price ?? 0),
+            'period_months'        => $months,
+            'ends_at'              => $subscription?->ends_at?->toIso8601String(),
+            'credit_used'          => round((float) ($subscription?->credit_used ?? 0), 2),
+            'credit_limit'         => $subscription ? $subscription->creditLimit() : 0.0,
+            // integer minor units (cents) of `currency`
+            'price'                => $plan ? $plan->priceFor($months) : 0,
             'currency'             => strtoupper((string) config('services.stripe.currency', 'usd')),
-            'discount_percentage'  => (int) ($plan?->discount_percentage ?? 0),
+            'discount_percentage'  => $plan ? $plan->discountPercentFor($months) : 0,
             'cheapest_plan_amount' => (int) ($cheapestPlan?->final_price ?? 0),
 
             'has_queued_plan'      => $queued !== null,
             'queued_plan_id'       => $queued?->plan_id,
             'queued_plan_name'     => $queuedPlan?->name,
-            'queued_plan_credit'   => (float) ($queuedPlan?->credit ?? 0),
+            'queued_period_months' => $queued ? max(1, (int) $queued->period_months) : null,
+            'queued_plan_credit'   => $queued ? $queued->creditLimit() : 0.0,
         ];
     }
 

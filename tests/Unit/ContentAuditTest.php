@@ -31,6 +31,11 @@ class ContentAuditTest extends TestCase
 
         $this->assertSame([2024, 1403], ContentAudit::outdatedYears('بهترین گوشی‌های ۱۴۰۳ و سال 2024، تا ۱۴۰۵ و 2026، کد 13450', $now));
         $this->assertSame(1405, ContentAudit::today($now)['jalali_year']);
+
+        // سال میلادی عنوان با سال میلادی جاری مقایسه می‌شود، نه شمسی
+        $gregorian = ContentAudit::issues(null, 'Price of a built-in flash tank 2024', null, $now);
+        $this->assertSame('outdated_year_title', $gregorian[0]['code']);
+        $this->assertStringContainsString('۲۰۲۶', $gregorian[0]['detail']);
     }
 
     public function test_issues_drive_needs_update(): void
@@ -53,6 +58,40 @@ class ContentAuditTest extends TestCase
         $weak = ContentAudit::issues(['words' => 1600, 'internal_links' => 2, 'headings' => 5, 'outdated_years' => []], 'راهنما', null, $now);
         $this->assertSame(['weak_internal_links'], array_column($weak, 'code'));
         $this->assertFalse(ContentAudit::needsUpdate($weak));
+    }
+
+    public function test_faq_and_lists_are_detected_and_missing_faq_is_an_issue(): void
+    {
+        $plain = ContentAudit::audit('<p>'.str_repeat('متن ', 600).'</p><h2>کاربردها</h2><p>متن</p>', RefreshBlocks::HTML, 'shop.ir');
+        $this->assertFalse($plain['has_faq']);
+        $this->assertSame(0, $plain['lists']);
+        $this->assertContains('no_faq', array_column(ContentAudit::issues($plain, 'راهنما', null), 'code'));
+
+        $faq = ContentAudit::audit('<h2 id="faq">سوالات متداول</h2><ul><li>الف</li></ul>', RefreshBlocks::HTML, 'shop.ir');
+        $this->assertTrue($faq['has_faq']);
+        $this->assertSame(1, $faq['lists']);
+        $this->assertTrue(ContentAudit::audit('<!-- wp:rank-math/faq-block -->', RefreshBlocks::HTML, null)['has_faq']);
+        $this->assertTrue(ContentAudit::audit("## پرسش‌های متداول\n- یک", RefreshBlocks::MARKDOWN, null)['has_faq']);
+
+        $long = ContentAudit::audit('<h1>عنوان دوم</h1><p>'.str_repeat('کلمه ', 130).'</p><p>کوتاه</p><img src="/a.jpg" alt=""><img src="/b.jpg" alt="ب"><img src="/c.jpg">', RefreshBlocks::HTML, null);
+        $this->assertSame([1, 2, 1, false], [$long['h1'], $long['images_without_alt'], $long['long_paragraphs'], $long['has_conclusion']]);
+        $this->assertSame(['h1_in_content', 'img_alt_missing'], array_values(array_intersect(array_column(ContentAudit::issues($long, 'راهنما', null), 'code'), ['h1_in_content', 'img_alt_missing'])));
+        $this->assertTrue(ContentAudit::audit('<h2>جمع‌بندی</h2>', RefreshBlocks::HTML, null)['has_conclusion']);
+        $this->assertStringContainsString('پاراگراف خیلی بلند', implode("\n", ContentAudit::refreshTasks($long, RefreshBlocks::HTML)));
+
+        // بررسیِ قدیمی که کلید has_faq ندارد «نامعلوم» است، نه «ندارد»
+        $this->assertNotContains('no_faq', array_column(ContentAudit::issues(['words' => 900, 'internal_links' => 3, 'headings' => 3], 'راهنما', null), 'code'));
+        $this->assertSame([], ContentAudit::refreshTasks(['words' => 1500], RefreshBlocks::HTML));
+    }
+
+    public function test_faq_schema_is_read_from_sevof_markdown_sections(): void
+    {
+        $md = "## مقدمه\n\nمتن.\n\n## سوالات متداول\n\n### گلدان سرامیکی چقدر دوام دارد؟\n**اگر یخ نزند** سال‌ها سالم می‌ماند؛ [راهنمای نگهداری](https://shop.ir/care) را ببینید.\n\n## جمع‌بندی\n\n### این سؤال نیست\nمتن پایانی بلندتر از بیست حرف.";
+
+        $schema = \App\Support\PostHtml::faqSchema(\App\Services\AI\ArticleRefreshService::markdownHeadingsToHtml($md));
+
+        $this->assertSame(['گلدان سرامیکی چقدر دوام دارد؟'], array_column($schema['mainEntity'], 'name'));
+        $this->assertSame('اگر یخ نزند سال‌ها سالم می‌ماند؛ راهنمای نگهداری را ببینید.', $schema['mainEntity'][0]['acceptedAnswer']['text']);
     }
 
     public function test_new_link_markers_are_validated_and_rendered(): void

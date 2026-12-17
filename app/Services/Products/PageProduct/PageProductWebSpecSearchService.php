@@ -85,7 +85,7 @@ class PageProductWebSpecSearchService
             $pages = Http::pool(function (Pool $pool) use ($urls) {
                 foreach ($urls as $i => $url) {
                     $pool->as((string) $i)
-                        ->withUserAgent('Mozilla/5.0 (compatible; YoutixSeo/1.0)')
+                        ->withUserAgent('Mozilla/5.0 (compatible; SevofSeo/1.0)')
                         ->connectTimeout(4)
                         ->timeout(8)
                         ->get($url);

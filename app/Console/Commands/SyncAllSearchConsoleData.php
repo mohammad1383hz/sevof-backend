@@ -16,7 +16,8 @@ class SyncAllSearchConsoleData extends Command
     public function handle(): int
     {
         $properties = SiteSearchConsoleProperty::query()
-            ->whereNotIn('sync_status', ['queued', 'syncing'])
+            // «در صف» یا «در حال همگام‌سازی» که چند ساعت مانده یعنی job گم شده (ری‌استارت worker و...)؛ وگرنه آن سایت دیگر هرگز همگام نمی‌شد
+            ->where(fn ($q) => $q->whereNotIn('sync_status', ['queued', 'syncing'])->orWhere('updated_at', '<', now()->subHours(6)))
             ->where(fn ($q) => $q->whereNull('last_synced_at')->orWhere('last_synced_at', '<', now()->subHours(20)))
             ->whereHas('connection', fn ($q) => $q->where('status', 'connected'))
             ->get();

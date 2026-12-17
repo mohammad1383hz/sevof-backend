@@ -35,34 +35,9 @@ class FetchEntityKeywordsJob implements ShouldQueue
                 'idea_generation_error'  => null,
             ]);
 
-            // اگر برای این سایت قبلاً entity keyword ساخته شده، دیگه نیازی به
-            // فراخوانی دوباره‌ی JustSerpAPI + AI نیست؛ از داده‌های موجود استفاده کن.
-            $alreadyHasKeywords = EntityKeyword::where('site_id', $this->site->id)->exists();
-
-            if ($alreadyHasKeywords) {
-                Log::info("EntityKeywords already exist for site_id={$this->site->id}. Skipping JustSerpAPI/AI fetch.");
-            } else {
-                app()->bind('current_ai_user', fn () => $this->site->user);
-
-                $keywords = $service->generate($this->site, $this->entityName, $this->entityScope);
-
-                DB::transaction(function () use ($keywords) {
-                    EntityKeyword::where('site_id', $this->site->id)->delete();
-
-                    foreach ($keywords as $keyword) {
-                        if (empty($keyword['base_keyword'])) continue;
-
-                        EntityKeyword::create([
-                            'site_id'         => $this->site->id,
-                            'entity_scope'    => $keyword['entity_scope'],
-                            'entity_name'     => $keyword['entity_name'],
-                            'base_keyword'    => $keyword['base_keyword'],
-                            'total_relevance' => $keyword['total_relevance'] ?? 0,
-                            'source_variants' => $keyword['source_variants'] ?? [],
-                        ]);
-                    }
-                });
-            }
+            // فقط Entityهایی که هنوز کلمه‌ی کلیدی ندارند؛ اگر همه دارند، هیچ هزینه‌ای (JustSerp/AI) نمی‌شود.
+            app()->bind('current_ai_user', fn () => $this->site->user);
+            $service->fillMissing($this->site, $this->entityName, $this->entityScope);
 
             $this->site->update(['idea_generation_status' => 'analyzing_keywords']);
 

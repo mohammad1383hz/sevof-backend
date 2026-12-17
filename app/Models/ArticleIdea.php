@@ -25,6 +25,7 @@ class ArticleIdea extends Model
         'seo_score' => 'integer',
         'scored_at' => 'datetime',
         'autopilot_excluded' => 'boolean',
+        'awaiting_approval' => 'boolean',
     ];
 
     /** ایده‌هایی که اتوماسیون (Agent) مجاز است از آن‌ها مقاله بسازد. */

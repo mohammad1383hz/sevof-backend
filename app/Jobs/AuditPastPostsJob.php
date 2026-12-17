@@ -20,7 +20,7 @@ class AuditPastPostsJob implements ShouldQueue
 
     public function __construct(public int $siteId)
     {
-        $this->onConnection('redis-background'); // کار طولانی کاربر، صف اصلی را پر نکند
+        $this->onConnection('redis-background')->onQueue('interactive'); // کار طولانی کاربر: worker جدا، نه صف اصلی و نه پشت کارهای زمان‌بندی‌شده
     }
 
     public function middleware(): array

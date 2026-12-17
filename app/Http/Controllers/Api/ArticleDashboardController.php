@@ -7,8 +7,10 @@ use App\Http\Resources\ArticleIdeaResource;
 use App\Models\AgentSetting;
 use App\Models\Article;
 use App\Models\ArticleIdea;
+use App\Models\ContentResearchSession;
 use App\Models\EntityKeyword;
 use App\Models\Site;
+use App\Services\AI\ContentResearchService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -104,6 +106,8 @@ class ArticleDashboardController extends Controller
     'image_model' => $agentSetting->image_model,
     'images_per_article' => $agentSetting->images_per_article,
     'image_user_prompt' => $agentSetting->image_user_prompt,     // ⬅️ خط جدید — قبلاً جا افتاده بود
+    'cover_aspect_ratio' => $agentSetting->cover_aspect_ratio ?? '1:1',
+    'require_idea_approval' => (bool) $agentSetting->require_idea_approval,
     'article_user_prompt' => $agentSetting->article_user_prompt, // ⬅️ خط جدید
     'min_sections' => $agentSetting->min_sections,                // ⬅️ خط جدید
     'max_sections' => $agentSetting->max_sections,                // ⬅️ خط جدید
@@ -129,7 +133,7 @@ class ArticleDashboardController extends Controller
                 ],
                 // فقط نمایشی — ترتیب مراحل داخلی هر Agent
                 'steps_ideas' => ['analyze_site', 'discover_keywords', 'generate_idea', 'score_idea'],
-                'steps_articles' => ['pick_best_idea', 'generate_article', 'seo_review'],
+                'steps_articles' => ['pick_best_idea', 'generate_article'],
             ],
         ],
     ]);
@@ -177,7 +181,6 @@ class ArticleDashboardController extends Controller
         // شکست در تولیدِ خودِ مقاله (status)، نه شکست انتشار روی وردپرس
         $generationFailed = (clone $query)->where('status', Article::STATUS_FAILED)->count();
 
-        $avgSeo = (clone $query)->whereNotNull('seo_score')->avg('seo_score');
         $totalWords = (clone $query)->sum('word_count');
 
         // ⬅️ مجموع کل ایده‌های همین سایت که Agent ساخته (نه فقط ایده‌های یک session خاص)
@@ -210,10 +213,16 @@ class ArticleDashboardController extends Controller
             'draft' => $draft,
             'publish_failed' => $publishFailed,
 
-            'average_seo_score' => $avgSeo !== null ? round((float) $avgSeo, 1) : null,
             'total_words' => (int) $totalWords,
 
             'keywords_found' => (int) $keywordsFound,
+            // تحقیق کلمه‌ی کلیدی همین الان در صف/در حال اجراست (فرانت به‌جای ۰ «در حال کشف» نشان می‌دهد)
+            'keywords_researching' => ContentResearchSession::query()
+                ->where('site_id', $site->id)
+                ->where('type', ContentResearchService::TYPE_KEYWORD_CLUSTERS)
+                ->whereIn('status', ['queued', 'processing'])
+                ->where('created_at', '>=', now()->subHours(2))
+                ->exists(),
             'opportunities_discovered' => $ideasCount,
 
             // ⬅️ کلیدهایی که دقیقاً فرانت (AgentStatusCard) استفاده می‌کند:

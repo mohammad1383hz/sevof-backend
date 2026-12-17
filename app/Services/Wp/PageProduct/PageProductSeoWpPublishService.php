@@ -3,6 +3,7 @@
 namespace App\Services\Wp\PageProduct;
 
 use App\Models\PageProduct\PageProductSeoOptimization;
+use App\Models\SiteConnection;
 use App\Models\SiteProduct;
 use App\Services\Products\PageProduct\PageProductGapDetectionService;
 use App\Services\Products\PageProduct\ProductContentSanitizer;
@@ -20,7 +21,8 @@ use Illuminate\Support\Facades\Log;
  * کلیدهای payload: short_description, description, meta_title, meta_description, focus_keyword,
  *                  attributes, tags, faq, image_alts
  * پاسخ پلاگین: updated_fields, preserved_fields, skipped_attributes, image_alts_written,
- *              added_attributes, style_mode, style_reason, faq_schema
+ *              added_attributes, style_mode, style_reason, faq_schema,
+ *              save_warning (۱.۱۵.۲+: ذخیره انجام شد ولی hook افزونه‌ی دیگری خطا داد)
  *
  * سقف‌های پلاگین (اگر یکی رد شود کل PUT با 400 رد می‌شود؛ پس همه قبل از ارسال اعمال می‌شوند):
  *   tags ≤ 20 (هر تگ ۲ تا ۴۰ کاراکتر) | faq ≤ 8 (سؤال ≤ 300، پاسخ ≤ 1500 کاراکتر)
@@ -39,7 +41,7 @@ class PageProductSeoWpPublishService extends ArticlePublishService
     private const RESPONSE_KEYS = ['data', 'body', 'response', 'json'];
     private const IMAGE_ALT_MAX = 125;
 
-    /** باید با نشانگرهای پلاگین (Youtix_Sync_Product_Controller::DESC_START/END) یکی باشد. */
+    /** باید با نشانگرهای پلاگین (Sevof_Connector_Product_Controller::DESC_START/END) یکی باشد. */
     private const DESC_START = '<!--sevof-desc-->';
     private const DESC_END = '<!--/sevof-desc-->';
 
@@ -168,6 +170,37 @@ class PageProductSeoWpPublishService extends ArticlePublishService
         $this->syncLocalProduct($product, $outcome['applied'], $this->styleMode($result));
 
         return $result;
+    }
+
+    /**
+     * عنوان/متا/کلمه‌ی کلیدی فعلی محصول در افزونه‌ی سئوی سایت (GET پلاگین، نسخه‌ی 1.12.0 به بالا).
+     * Store API ووکامرس این‌ها را نمی‌دهد؛ null یعنی نامعلوم (پلاگین قدیمی یا خطای ارتباط).
+     *
+     * @return array{meta_title?:string,meta_description?:string,focus_keyword?:string}|null
+     */
+    public function existingSeo(SiteProduct $product, ?SiteConnection $connection): ?array
+    {
+        if (! $connection || ! $product->external_id) {
+            return null;
+        }
+
+        $id = (int) $product->external_id;
+
+        try {
+            $result = $this->call(
+                $connection,
+                'GET',
+                $this->productRoute('plugin_routes', self::DEFAULT_PLUGIN_ROUTE) . '/' . $id,
+                [],
+                $this->productRoute('signing_paths', self::DEFAULT_SIGNING_PATH) . '/' . $id
+            );
+        } catch (\Throwable $e) {
+            return null;
+        }
+
+        $seo = ($result['ok'] ?? false) ? $this->responseField($result, 'seo') : null;
+
+        return is_array($seo) ? $seo : null;
     }
 
     /* ------------------------------------------------------------------ */
@@ -369,7 +402,7 @@ class PageProductSeoWpPublishService extends ArticlePublishService
             return $linked($seoBlock);
         }
 
-        $store = $this->stripYoutixBlocks($current);
+        $store = $this->stripSevofBlocks($current);
 
         if ($store === '') {
             return '';
@@ -653,6 +686,15 @@ class PageProductSeoWpPublishService extends ArticlePublishService
             $notes[] = 'FAQ schema is not printed (the product uses a page builder or the store already has its own FAQ section).';
         }
 
+        // پلاگین ۱.۱۵.۲ به بالا: محصول ذخیره شد ولی افزونه‌ی دیگری در hook خودش خطا داد.
+        $saveWarning = $this->responseField($result, 'save_warning');
+
+        if (is_string($saveWarning) && trim($saveWarning) !== '') {
+            $notes[] = preg_match('/Class ["\']([^"\']+)["\'] not found/i', $saveWarning, $m)
+                ? 'محصول ذخیره شد، ولی یکی از افزونه‌های خود سایت (' . $m[1] . ') هنگام ذخیره خطا داد؛ آن افزونه را به‌روز یا موقتاً غیرفعال کنید.'
+                : 'محصول ذخیره شد، ولی افزونه‌ی دیگری روی سایت هنگام ذخیره خطا داد: ' . mb_substr(trim($saveWarning), 0, 120);
+        }
+
         return array_values(array_unique($notes));
     }
 
@@ -667,7 +709,7 @@ class PageProductSeoWpPublishService extends ArticlePublishService
      * نسخه‌ی محلی را به‌روز می‌کند تا تا sync بعدی نقص تکراری نشان داده نشود.
      * رفتار پلاگین را بازسازی می‌کند:
      *  - branded: توضیحات جایگزین می‌شود.
-     *  - themed : محتوای فروشگاه دست‌نخورده می‌ماند و متن سئو داخل <!--youtix-desc--> بعد از آن اضافه می‌شود.
+     *  - themed : محتوای فروشگاه دست‌نخورده می‌ماند و متن سئو داخل <!--sevof-desc--> بعد از آن اضافه می‌شود.
      *  - بلوک FAQ در هر دو حالت آخر توضیحات است و فقط با faq جدید عوض می‌شود.
      */
     private function syncLocalProduct(SiteProduct $product, array $payload, string $styleMode = 'branded'): void
@@ -680,7 +722,7 @@ class PageProductSeoWpPublishService extends ArticlePublishService
 
         if (isset($payload['description']) || isset($payload['faq'])) {
             $current = (string) $product->description;
-            $store = $this->stripYoutixBlocks($current);
+            $store = $this->stripSevofBlocks($current);
 
             if ($styleMode === 'themed') {
                 $descBlock = isset($payload['description'])
@@ -693,6 +735,8 @@ class PageProductSeoWpPublishService extends ArticlePublishService
             }
 
             if (isset($payload['faq'])) {
+                // نسخه‌ی اصلاح‌شده‌ی سوالات متداول فروشنده جایگزین همان بخش می‌شود، نه تکرارش
+                $base = ProductContentSanitizer::stripSellerFaq($base);
                 $faqHtml = ProductContentSanitizer::faqHtml($this->pluginFaq($payload['faq']));
             } else {
                 // FAQ فعلی با جایگزینی توضیحات از بین نمی‌رود (پلاگین هم همین کار را می‌کند)
@@ -808,7 +852,7 @@ class PageProductSeoWpPublishService extends ArticlePublishService
     }
 
     /** هر دو بلوک Youtix (متن سئو و FAQ) را برمی‌دارد و محتوای خود فروشگاه می‌ماند. */
-    private function stripYoutixBlocks(string $html): string
+    private function stripSevofBlocks(string $html): string
     {
         foreach ([[self::DESC_START, self::DESC_END], [ProductContentSanitizer::FAQ_START, ProductContentSanitizer::FAQ_END]] as [$start, $end]) {
             $html = (string) preg_replace($this->markedPattern($start, $end), '', $html);
@@ -860,6 +904,18 @@ class PageProductSeoWpPublishService extends ArticlePublishService
                 }
             }
 
+            // پلاگین علت واقعی را در detail می‌فرستد؛ بدون آن، خطای افزونه‌ی دیگرِ سایت
+            // (مثل «Class "RightPress_..." not found») فقط در لاگ سرور می‌ماند و کاربر دلیلی ندارد.
+            if ($code === 'sevof_product_update_exception') {
+                $detail = $this->exceptionDetail($result);
+
+                if ($detail !== null) {
+                    $message .= preg_match('/Class ["\']([^"\']+)["\'] not found/i', $detail, $m)
+                        ? ' علت: یکی از افزونه‌های خود سایت (' . $m[1] . ') هنگام ذخیره خطا می‌دهد؛ آن افزونه را به‌روز یا موقتاً غیرفعال کنید.'
+                        : ' علت: ' . mb_substr($detail, 0, 150);
+                }
+            }
+
             return $message;
         }
 
@@ -895,6 +951,20 @@ class PageProductSeoWpPublishService extends ArticlePublishService
         }
 
         return [];
+    }
+
+    /** متن استثنای واقعی پلاگین (کلید detail در پاسخ 500). */
+    private function exceptionDetail(array $result): ?string
+    {
+        foreach ([$result, ...array_map(fn (string $k) => $result[$k] ?? null, self::RESPONSE_KEYS)] as $body) {
+            $detail = is_array($body) ? ($body['detail'] ?? null) : null;
+
+            if (is_string($detail) && trim($detail) !== '') {
+                return trim($detail);
+            }
+        }
+
+        return null;
     }
 
     private function wpErrorCode(array $result): ?string

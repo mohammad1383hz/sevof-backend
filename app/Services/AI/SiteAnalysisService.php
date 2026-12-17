@@ -107,6 +107,9 @@ class SiteAnalysisService
             'core_entities_count' => count($parsed['core_entities'] ?? []),
         ]);
 
+        $parsed = self::fixEntityLinks($parsed, self::allowedUrls($pages, $navigationTree));
+        $parsed = self::addMissingMenuCategories($parsed, $navigationTree);
+
         // زبان نهایی را از ترکیب محتوا + زبان اعلام‌شده‌ی سایت + خروجی AI تعیین می‌کنیم،
         // نه صرفاً از روی حرف مدل.
         $parsed = $this->applyLanguageDetection($parsed, $pages, $navigationTree, $detector, $declared);
@@ -173,7 +176,7 @@ class SiteAnalysisService
 
 تعاریف:
 - Primary Entity: مهم‌ترین و محوری‌ترین موجودیت (خدمت/محصول/موضوع اصلی) که کل کسب‌وکار حول آن شکل گرفته. هر سایت دقیقاً یک Primary Entity دارد.
-- Core Entities: سایر موجودیت‌های مهم و مرتبط، بین ۳ تا ۸ مورد. تمام سرویس/محصول‌های مجزایی که در بخش «Site Navigation Tree» به‌عنوان آیتم سطح‌بالا دیده می‌شوند را بررسی کن؛ مهم‌ترین‌ها را انتخاب کن، حتی اگر توضیح کامل آن در بخش Crawled Pages نیامده باشد.
+- Core Entities: سایر موجودیت‌های مهم و مرتبط، بین ۳ تا ۸ مورد. تمام سرویس/محصول‌های مجزایی که در بخش «Site Navigation Tree» به‌عنوان آیتم سطح‌بالا دیده می‌شوند را بررسی کن؛ هر دسته/خدمت سطح‌بالای منو (تا سقف ۸) باید یک Entity جدا باشد و هیچ‌کدام جا نیفتد، حتی اگر توضیح کامل آن در بخش Crawled Pages نیامده باشد.
 
 قوانین بسیار مهم و اجباری برای انتخاب links هر Entity:
 
@@ -316,6 +319,114 @@ PROMPT;
      * (اولین بخش URL) می‌دهد؛ کافی است AI بفهمد این الگوی URL هم مجاز است،
      * نیازی به دیدن تک‌تک نمونه‌ها ندارد.
      */
+    /** @return string[] همه‌ی URLهایی که مدل اجازه داشت در links بیاورد (ناوبار + صفحه‌های کراول‌شده) */
+    public static function allowedUrls(array $pages, string $navigationTree): array
+    {
+        $urls = [];
+        foreach (explode("\n", $navigationTree) as $line) {
+            if (preg_match('/:\s*(https?:\/\/\S+)\s*$/u', $line, $m)) {
+                $urls[] = rtrim($m[1]);
+            }
+        }
+        foreach ($pages as $page) {
+            if (! empty($page['url'])) {
+                $urls[] = (string) $page['url'];
+            }
+        }
+
+        return array_values(array_unique($urls));
+    }
+
+    /**
+     * مدل گاهی یکی از دسته‌های اصلی منو را جا می‌اندازد (sinkoplus.ir: «فلاش‌تانک توکار» از ۶ دسته).
+     * هر آیتم سطح‌بالای منو که لینک و زیرمنوی خودش را دارد و هنوز Entity نیست، تا سقف ۸ Core اضافه می‌شود.
+     */
+    public static function addMissingMenuCategories(array $parsed, string $navigationTree): array
+    {
+        $norm = fn ($s) => preg_replace('/[\s\x{200C}]+/u', '', mb_strtolower((string) $s));
+        $urlKey = fn ($u) => rtrim(mb_strtolower(rawurldecode((string) $u)), '/');
+
+        $cores = array_values(array_filter((array) ($parsed['core_entities'] ?? []), 'is_array'));
+        $names = $urls = [];
+        foreach (array_merge([(array) ($parsed['primary_entity'] ?? [])], $cores) as $e) {
+            $names[$norm($e['name'] ?? '')] = true;
+            foreach ((array) ($e['links'] ?? []) as $l) {
+                $urls[$urlKey($l['url'] ?? '')] = true;
+            }
+        }
+
+        $lines = explode("\n", $navigationTree);
+        foreach ($lines as $i => $line) {
+            if (count($cores) >= 8) {
+                break;
+            }
+            $hasChildren = preg_match('/^\s+-\s/u', $lines[$i + 1] ?? '') === 1;
+            if (! $hasChildren || ! preg_match('/^-\s+(.+?)\s*:\s*(https?:\/\/\S+)\s*$/u', $line, $m)) {
+                continue;
+            }
+            [, $name, $url] = $m;
+            if (isset($names[$norm($name)]) || isset($urls[$urlKey($url)])) {
+                continue;
+            }
+            $cores[] = ['name' => $name, 'description' => $name, 'type' => 'category', 'links' => [['url' => $url, 'title' => $name, 'priority' => 100]]];
+            $names[$norm($name)] = $urls[$urlKey($url)] = true;
+        }
+
+        $parsed['core_entities'] = $cores;
+
+        return $parsed;
+    }
+
+    /**
+     * مدل آدرس‌های درصدی‌شده‌ی فارسی را گاهی غلط کپی می‌کند (himapainting.ir: «اکسسوری» → «اکسوری») یا از خودش می‌سازد.
+     * هر لینک با فهرست آدرس‌های مجاز تطبیق داده می‌شود: یکی بود همان، خیلی نزدیک بود (≥۹۰٪) نسخه‌ی درست، وگرنه حذف.
+     */
+    public static function fixEntityLinks(array $parsed, array $allowed): array
+    {
+        if ($allowed === []) {
+            return $parsed;
+        }
+
+        $key = fn (string $url) => rtrim(mb_strtolower(rawurldecode($url)), '/');
+        $byKey = [];
+        foreach ($allowed as $url) {
+            $byKey[$key($url)] = $url;
+        }
+
+        $fix = function (array $entity) use ($key, $byKey) {
+            $links = [];
+            foreach ((array) ($entity['links'] ?? []) as $link) {
+                $wanted = $key((string) ($link['url'] ?? ''));
+                $url = $byKey[$wanted] ?? null;
+
+                if ($url === null && $wanted !== '') {
+                    $best = 0.0;
+                    foreach ($byKey as $k => $candidate) {
+                        similar_text($wanted, $k, $percent);
+                        if ($percent > $best) {
+                            [$best, $url] = [$percent, $candidate];
+                        }
+                    }
+                    $url = $best >= 90 ? $url : null;
+                }
+
+                if ($url !== null && ! in_array($url, array_column($links, 'url'), true)) {
+                    $links[] = ['url' => $url] + $link;
+                }
+            }
+            $entity['links'] = $links;
+
+            return $entity;
+        };
+
+        if (is_array($parsed['primary_entity'] ?? null)) {
+            $parsed['primary_entity'] = $fix($parsed['primary_entity']);
+        }
+        $parsed['core_entities'] = array_map(fn ($e) => is_array($e) ? $fix($e) : $e, (array) ($parsed['core_entities'] ?? []));
+
+        return $parsed;
+    }
+
     protected function buildAvailableUrlsBlock(array $pages, string $navigationTree): string
     {
         $navUrls = [];

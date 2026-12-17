@@ -47,9 +47,12 @@ class ArticleIdeaResource extends JsonResource
             'scored_at' => $this->scored_at,
             'scoring_error' => $this->scoring_error,
             'is_scored' => $this->seo_score !== null,
+            // شاهد تقاضای واقعی جستجو (SearchDemandService): phrase, source, impressions, score
+            'search_demand' => $this->score_breakdown['demand'] ?? null,
 
             'status' => $this->status,
             'autopilot_excluded' => (bool) $this->autopilot_excluded,
+            'awaiting_approval' => (bool) $this->awaiting_approval,
             'has_article' => $this->status === 'used',
             // شناسه‌ی مقاله‌ی واقعاً تولیدشده — از رابطه‌ی eager-loaded خوانده
             // می‌شود، نه یک کوئری اضافه. whenLoaded یعنی اگر کنترلر ->with('article')

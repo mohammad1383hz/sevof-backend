@@ -70,10 +70,10 @@ class SearchConsoleInsightsController extends Controller
                     'question' => SearchConsoleInsightsService::isQuestion($r->query),
                 ])
                 : [],
-            'refreshes' => ArticleRefresh::where('site_id', $site->id)
+            // اول فقط شناسه‌ها: مرتب‌کردن ردیف‌های کامل (متن کامل مقاله در before/after) خطای «Out of sort memory» می‌داد
+            'refreshes' => ArticleRefresh::whereIn('id', ArticleRefresh::where('site_id', $site->id)->latest('id')->limit(15)->pluck('id'))
                 ->with(['article:id,token,title', 'wordpressArticle:id,token,title'])
                 ->latest('id')
-                ->limit(15)
                 ->get()
                 ->map(fn (ArticleRefresh $r) => $this->refreshPayload($r)),
             'automation' => [
@@ -90,8 +90,13 @@ class SearchConsoleInsightsController extends Controller
         $this->authorizeSiteAccess($request, $site);
         abort_if((int) $article->website_id !== (int) $site->id, 404);
 
+        // پرامپت دلخواه کاربر برای همین نوبت آپدیت (اختیاری)
+        $instructions = trim((string) ($request->validate([
+            'instructions' => 'nullable|string|max:1000',
+        ])['instructions'] ?? ''));
+
         try {
-            $refresh = $refreshes->start($article);
+            $refresh = $refreshes->start($article, instructions: $instructions ?: null);
         } catch (InsufficientCreditException $e) {
             return response()->json(['code' => 'insufficient_credit', 'message' => $e->getMessage()], 402);
         } catch (RuntimeException $e) {
@@ -132,7 +137,15 @@ class SearchConsoleInsightsController extends Controller
             'edits' => collect($articleRefresh->after['sections'] ?? [])
                 ->flatMap(fn (array $s) => array_map(fn (array $e) => $e + ['section' => $s['heading']], $s['edits'] ?? []))
                 ->sortBy('n')
-                ->values(),
+                ->values()
+                ->when(isset($articleRefresh->after['meta']['title']), fn ($edits) => $edits->push([
+                    'n' => (int) $edits->max('n') + 1,
+                    'action' => 'replace',
+                    'why' => 'سال عنوان مقاله به سال جاری به‌روز شد.',
+                    'before' => $articleRefresh->before['meta']['title'] ?? null,
+                    'after' => $articleRefresh->after['meta']['title'],
+                    'section' => 'عنوان مقاله',
+                ])),
         ]]);
     }
 
@@ -146,7 +159,7 @@ class SearchConsoleInsightsController extends Controller
 
             return [
                 'id' => $s['id'],
-                'heading' => $s['heading'],
+                'heading' => $changed['heading'] ?? $s['heading'],
                 'html' => $changed ? ($changed['display'] ?? $changed['content']) : $s['content'],
                 'before_html' => $s['content'],
                 'changed' => (bool) $changed,
@@ -188,6 +201,13 @@ class SearchConsoleInsightsController extends Controller
 
         if (! $claimed) {
             return response()->json(['message' => 'This update\'s status changed; refresh the page.'], 409);
+        }
+
+        // کاربر می‌تواند عنوان و توضیح گوگل فعلی را نگه دارد: بی این دو کلید، نه نوشته می‌شوند و نه در برگرداندن دخالت دارند
+        if ($action === 'apply' && $request->boolean('keep_meta')) {
+            $after = (array) $refresh->after;
+            $after['meta'] = array_diff_key((array) ($after['meta'] ?? []), array_flip(['meta_title', 'meta_description']));
+            $refresh->fresh()->update(['after' => $after]);
         }
 
         ApplyArticleRefreshJob::dispatch($refresh->id, $action);

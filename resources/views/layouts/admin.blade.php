@@ -24,13 +24,14 @@
                 </svg>
             </button>
 
-            <div class="w-9 h-9 rounded-lg bg-brand-600 flex items-center justify-center font-bold shrink-0">پ</div>
+            @php $isSupportPanel = ($panelArea ?? 'admin') === 'support'; @endphp
+            <div class="w-9 h-9 rounded-lg bg-brand-600 flex items-center justify-center font-bold shrink-0">{{ $isSupportPanel ? 'ت' : 'پ' }}</div>
             <div class="min-w-0">
-                <strong class="block text-[15px] leading-tight truncate">پنل مدیریت سیستم</strong>
-                <small class="text-slate-400 truncate block">{{ $currentAdmin->name }} · {{ $currentAdmin->role }}</small>
+                <strong class="block text-[15px] leading-tight truncate">{{ $isSupportPanel ? 'پنل پشتیبانی تیکت‌ها' : 'پنل مدیریت سیستم' }}</strong>
+                <small class="text-slate-400 truncate block">{{ $currentAdmin->name }} · {{ $currentAdmin->isSupport() ? 'کارشناس پشتیبانی' : $currentAdmin->role }}</small>
             </div>
         </div>
-        <form method="POST" action="{{ route('admin.logout') }}" class="m-0 shrink-0">
+        <form method="POST" action="{{ route($isSupportPanel ? 'support.logout' : 'admin.logout') }}" class="m-0 shrink-0">
             @csrf
             <button type="submit" class="border border-slate-600 hover:bg-slate-800 transition-colors text-white px-3.5 py-1.5 rounded-lg text-xs whitespace-nowrap">
                 خروج
@@ -49,14 +50,21 @@
                       translate-x-full md:translate-x-0 transition-transform duration-300 ease-in-out
                       z-30 overflow-y-auto">
             @php
-                $navItems = [
+                $navItems = $isSupportPanel ? [
+                    ['route' => 'support.tickets.index', 'label' => 'تیکت‌ها', 'is' => 'support.tickets.*'],
+                ] : [
                     ['route' => 'admin.dashboard', 'label' => 'داشبورد', 'is' => 'admin.dashboard'],
                     ['route' => 'admin.sales.index', 'label' => 'گزارش فروش', 'is' => 'admin.sales.*'],
+                    ['route' => 'admin.customer-health.index', 'label' => 'سلامت مشتری و اثر سرویس', 'is' => 'admin.customer-health.*'],
+                    ['route' => 'admin.site-growth.index', 'label' => 'رشد سایت‌ها و نتایج', 'is' => 'admin.site-growth.*'],
+                    ['route' => 'admin.card-payments.index', 'label' => 'پرداخت‌های کارت به کارت', 'is' => 'admin.card-payments.*'],
                     ['route' => 'admin.users.index', 'label' => 'کاربران', 'is' => 'admin.users.*'],
                     ['route' => 'admin.activities.index', 'label' => 'فعالیت‌ها', 'is' => 'admin.activities.*'],
                     ['route' => 'admin.behavior.index', 'label' => 'تحلیل رفتار و Funnel', 'is' => 'admin.behavior.*'],
                     ['route' => 'admin.page-visits.index', 'label' => 'بازدید ها', 'is' => 'admin.page-visits.*'],
                     ['route' => 'admin.tickets.index', 'label' => 'تیکت‌ها', 'is' => 'admin.tickets.*'],
+                    ['route' => 'admin.ticket-report', 'label' => 'گزارش پاسخ‌گویی تیکت‌ها', 'is' => 'admin.ticket-report'],
+                    ['route' => 'admin.supporters.index', 'label' => 'کارشناس‌های پشتیبانی', 'is' => 'admin.supporters.*'],
                             ['route' => 'admin.announcements.index', 'label' => 'اطلاعیه‌ها', 'is' => 'admin.announcements.*'], // ← جدید
 
                     ['route' => 'admin.usage.index', 'label' => 'مصرف ها', 'is' => 'admin.usage.*'],

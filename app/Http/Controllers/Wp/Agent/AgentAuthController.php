@@ -43,18 +43,28 @@ public function handshake(Request $request): JsonResponse
         'site_id' => $connection?->site_id,
     ]);
 
-    $validated = $request->validate([
-        'wp_url' => 'required|url',
-        'wp_version' => 'nullable|string|max:50',
-        'plugin_version' => 'nullable|string|max:50',
-    ]);
+    try {
+        $validated = $request->validate([
+            'wp_url' => 'required|url',
+            'wp_version' => 'nullable|string|max:50',
+            'plugin_version' => 'nullable|string|max:50',
+        ]);
+    } catch (\Illuminate\Validation\ValidationException $e) {
+        Log::warning('WP Handshake validation failed', ['errors' => $e->errors()]);
+        throw $e;
+    }
 
     Log::info('WP Validated', $validated);
 
     $connection = $this->connectionService->markConnected($connection, $validated);
 
+    $fresh = SiteConnection::find($connection->id);
     Log::info('WP Connected', [
         'status' => $connection->status,
+        'db_status_after_save' => $fresh?->status,
+        'db_wp_url' => $fresh?->wp_url,
+        'db_connected_at' => $fresh?->connected_at,
+        'site_connections_for_site' => SiteConnection::where('site_id', $connection->site_id)->pluck('status', 'id'),
     ]);
 
     return response()->json([

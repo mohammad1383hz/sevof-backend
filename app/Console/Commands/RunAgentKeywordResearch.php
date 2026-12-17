@@ -155,6 +155,8 @@ class RunAgentKeywordResearch extends Command
             ->where('site_id', $siteId)
             ->where('type', $type)
             ->where('created_at', '>=', now()->startOfDay())
+            // a run that died only because no SERP key worked is retried on the next hourly pass, so adding a key takes effect without waiting a day
+            ->where(fn ($q) => $q->where('status', '!=', 'failed')->orWhereNull('error')->orWhere('error', 'not like', '%Serper.dev%'))
             ->exists();
 
         if ($ranToday) {

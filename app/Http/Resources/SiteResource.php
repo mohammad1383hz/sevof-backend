@@ -20,6 +20,8 @@ class SiteResource extends JsonResource
 'is_shop' => (bool) $this->is_shop,
 
 'is_woocommerce' => (bool) $this->is_woocommerce,
+            // connected Shopify store; the front shows product page SEO for it
+            'is_shopify' => (bool) $this->resource->shopifyConnection?->isConnected(),
             'keywords' => $this->keywords,
             'crawled_pages' => $this->when(
                 $request->boolean('include_pages'),

@@ -74,4 +74,11 @@ return [
     'base_url' => 'https://api.shortapi.ai/api/v1',
     'key' => 'ak-234f07f48eef11f1bc89dace681ecb39',
 ],
+
+// پیامک تبلیغاتی ippanel (فراز اس‌ام‌اس)؛ پیامک خدماتی/OTP همچنان از ملی‌پیامک می‌رود
+'ippanel' => [
+    'base_url' => env('IPPANEL_BASE_URL', 'https://api2.ippanel.com/api/v1'),
+    'key' => env('IPPANEL_KEY'),
+    'sender' => env('IPPANEL_SENDER'),
+],
 ];

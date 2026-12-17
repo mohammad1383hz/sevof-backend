@@ -114,12 +114,21 @@ class Subscription extends Model
     /** Article cap for the whole period: the plan's monthly article_limit × months bought (1, 3 or 6). 0 = no cap. */
     public function articleLimit(): int
     {
-        return (int) $this->plan->article_limit * max(1, (int) $this->period_months);
+        $perMonth = (int) $this->plan->article_limit;
+
+        // سقف واقعی بستن اشتراک پولی چند مقاله بالاتر از عدد اعلام‌شده است (۰ یعنی بدون سقف، همان ۰ می‌ماند)
+        if ($perMonth > 0 && ! $this->plan->is_free) {
+            $perMonth += (int) config('seobot.subscription.article_limit_grace', 4);
+        }
+
+        return $perMonth * max(1, (int) $this->period_months);
     }
 
     /**
      * Articles the user created since this subscription started, across all their sites (deleted ones too).
-     * Each product article counts as one article. Failed ones don't count: the user got nothing.
+     * Each product article counts as one article. Only finished articles count: an article started at 00:24
+     * used to close the subscription at the 00:30 check and was itself left paused (paused_credit).
+     * An article still being written is counted the next night.
      */
     public function articlesUsed(): int
     {
@@ -129,12 +138,12 @@ class Subscription extends Model
         return Article::query()
             ->whereIn('website_id', $siteIds)
             ->where('created_at', '>=', $from)
-            ->where('status', '!=', Article::STATUS_FAILED)
+            ->where('status', Article::STATUS_COMPLETED)
             ->count()
             + ProductArticle::query()
                 ->whereIn('site_id', $siteIds)
                 ->where('created_at', '>=', $from)
-                ->where('status', '!=', ProductArticle::STATUS_FAILED)
+                ->where('status', ProductArticle::STATUS_COMPLETED)
                 ->count();
     }
 

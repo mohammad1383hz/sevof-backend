@@ -6,6 +6,7 @@ use App\Models\Concerns\HasPublicToken;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
 class Plan extends Model
 {
@@ -45,13 +46,60 @@ public function getFinalPriceAttribute(): int
 
     public function discountPercentFor(int $months): int
     {
-        $percent = match ($months) {
+        $percent = self::activeCampaign() ? (config('seobot.campaign.discounts')[$this->slug][$months] ?? null) : null;
+        $percent ??= match ($months) {
             3 => $this->quarterly_discount_percentage,
             6 => $this->semiannual_discount_percentage,
             default => $this->discount_percentage,
         };
 
         return (int) min(100, max(0, (int) $percent));
+    }
+
+    /**
+     * کمپین (بلک فرایدی) که همین الان فعال است، فقط برای بنر و شمارش معکوس؛ بیرون از بازه null.
+     * درصدی اضافه نمی‌کند — تخفیف‌ها فقط از جدول plans می‌آیند.
+     */
+    public static function activeCampaign(): ?array
+    {
+        $c = config('seobot.campaign');
+        if (empty($c['starts_at']) || empty($c['ends_at'])) {
+            return null;
+        }
+
+        $tz = $c['timezone'] ?? 'UTC';
+        $start = Carbon::parse($c['starts_at'], $tz);
+        $end = ! empty($c['daily'])
+            ? Carbon::now($tz)->startOfDay()->addDay() // midnight tonight in the sale timezone; moves a day forward by itself
+            : Carbon::parse($c['ends_at'], $tz);
+        $now = Carbon::now();
+        if ($now->lt($start) || $now->gte($end)) {
+            return null;
+        }
+
+        return [
+            'title' => $c['title'] ?? '',
+            'ends_at' => $end->toIso8601String(),
+            'seconds_left' => (int) $now->diffInSeconds($end, true),
+            'extended' => (bool) ($c['extended'] ?? false),
+            'months' => array_values(array_map('intval', $c['months'] ?? [3, 6])), // مدت‌هایی که بنر معرفی می‌کند
+            'code' => once(fn () => self::campaignCode($c['code'] ?? null)),
+        ];
+    }
+
+    /** کد عمومی کمپین اگر هنوز قابل استفاده است: کد، درصد و مدت‌هایی که رویشان اعمال می‌شود. */
+    private static function campaignCode(?string $code): ?array
+    {
+        $discount = $code ? Discount::global()->byCode($code)->first() : null;
+        if (! $discount?->isUsable()) {
+            return null;
+        }
+
+        return [
+            'code' => $discount->code,
+            'percent' => (int) $discount->percentage,
+            'months' => array_values(array_filter(self::PERIODS, fn (int $m) => $m >= (int) ($discount->period_months ?? 1))),
+        ];
     }
 
     /** قیمت خام کل دوره (قبل از تخفیف) */

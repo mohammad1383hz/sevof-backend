@@ -5,9 +5,9 @@ namespace App\Services\AI;
 class ChatModelResolver
 {
     /**
-     * فقط دو مدل متنی وجود دارد (id ها همان‌هایی‌اند که فرانت می‌فرستد):
-     *  - youtix-mini  : رایگان، همان مدل قبلی gpt-4o-mini
-     *  - youtix-2-pro : فقط کاربر پولی، gpt-5.6-luna
+     * Only two text models exist (the ids the front sends):
+     *  - sevof-mini  : free, FREE_API_MODEL
+     *  - sevof-2-pro : paid users only, PRO_API_MODEL
      * این تنها منبع معتبر سمت سرور است — حتی اگر کاربر با دستکاری
      * درخواست، model_id غیرمجاز بفرستد، همینجا کنترل می‌شود.
      */

@@ -169,7 +169,8 @@ class StartArticleGenerationJob implements ShouldQueue
     {
         $fresh = $this->article->fresh();
 
-        if (in_array($fresh->image_status, [null, Article::IMAGE_STATUS_PENDING], true)) {
+        // image_count = 0: تولید تصویر در تنظیمات اتوماسیون خاموش است (گرافیست سایت خودش عکس می‌گذارد)
+        if ((int) $fresh->image_count > 0 && in_array($fresh->image_status, [null, Article::IMAGE_STATUS_PENDING], true)) {
             $this->article->update([
                 'image_status' => Article::IMAGE_STATUS_PENDING,
                 'image_error' => null,

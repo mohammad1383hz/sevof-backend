@@ -40,7 +40,10 @@ class ArticleRefreshFlowTest extends TestCase
         Schema::create('agent_settings', function (Blueprint $t) {
             $t->id();
             $t->unsignedBigInteger('site_id');
+            $t->string('content_model')->nullable();
             $t->string('default_publish_status')->default('draft');
+            $t->text('refresh_instructions')->nullable();
+            $t->boolean('refresh_show_updated_date')->default(true);
         });
         Schema::create('articles', function (Blueprint $t) {
             $t->id();
@@ -99,6 +102,7 @@ class ArticleRefreshFlowTest extends TestCase
             $t->json('tags')->nullable();
             $t->boolean('managed')->nullable();
             $t->timestamp('plugin_synced_at')->nullable();
+            $t->json('audit')->nullable();
             $t->timestamps();
         });
         Schema::create('article_sections', function (Blueprint $t) {
@@ -263,6 +267,67 @@ class ArticleRefreshFlowTest extends TestCase
         $this->assertStringContainsString('[L1] انتخاب خاک مناسب برای گلدان سرامیکی', $prompt);
         // صفحه‌ی بی‌ربط (آبیاری) در فهرست نیست
         $this->assertStringNotContainsString('آبیاری', $prompt);
+    }
+
+    public function test_search_console_queries_missing_from_the_text_become_a_required_task(): void
+    {
+        $service = $this->service([$this->edits('گلدان خوب مهم است. [راهنما](LINK_1) را ببینید.', 'گلدان سرامیکی سنگین است و دیر خشک می‌شود.')]);
+        $refresh = $this->refresh();
+        $refresh->update(['queries' => [
+            ['query' => 'خرید گلدان سرامیکی', 'impressions' => 300, 'clicks' => 2, 'position' => 12.0],
+            ['query' => 'گلدان سرامیکی', 'impressions' => 90, 'clicks' => 1, 'position' => 9.0],
+        ]]);
+
+        $service->generate($refresh);
+
+        $prompt = implode("\n", $this->prompts);
+        $this->assertStringContainsString('- خرید گلدان سرامیکی | impressions: 300 | clicks: 2 | position: 12 | not in the article yet', $prompt);
+        $this->assertStringContainsString('- گلدان سرامیکی | impressions: 90 | clicks: 1 | position: 9'."\n", $prompt);
+        $this->assertStringContainsString('هنوز در متن مقاله نیامده‌اند: «خرید گلدان سرامیکی»', $prompt);
+    }
+
+    public function test_uncovered_queries_ignore_spacing_and_digit_forms(): void
+    {
+        $text = 'ماده ۱۰۰ قانون مالیات‌های مستقیم برای مشاغل';
+
+        $this->assertSame(['شرایط ماده ۱۰۰'], ArticleRefreshService::uncoveredQueries([
+            ['query' => 'ماده 100 قانون مالیاتهای مستقیم'],
+            ['query' => 'مالیات مشاغل'],
+            ['query' => 'شرایط ماده ۱۰۰'],
+        ], $text));
+    }
+
+    public function test_queries_for_page_merges_the_same_search_from_url_variants(): void
+    {
+        $hash = \App\Support\PageUrl::hash('https://shop.ir/pot');
+        DB::table('search_console_query_metrics')->insert([
+            ['site_id' => 1, 'query' => 'گلدان', 'page' => 'https://shop.ir/pot', 'page_hash' => $hash, 'clicks' => 2, 'impressions' => 100, 'ctr' => 0.02, 'position' => 10],
+            ['site_id' => 1, 'query' => 'گلدان', 'page' => 'https://www.shop.ir/pot/', 'page_hash' => $hash, 'clicks' => 0, 'impressions' => 300, 'ctr' => 0, 'position' => 6],
+            ['site_id' => 1, 'query' => 'کود', 'page' => 'https://shop.ir/pot', 'page_hash' => $hash, 'clicks' => 1, 'impressions' => 50, 'ctr' => 0.02, 'position' => 3],
+        ]);
+
+        $rows = app(\App\Services\SearchConsoleInsightsService::class)->queriesForPage(\App\Models\Site::find(1), $hash);
+
+        $this->assertSame([
+            ['query' => 'گلدان', 'clicks' => 2, 'impressions' => 400, 'ctr' => 0.005, 'position' => 7.0],
+            ['query' => 'کود', 'clicks' => 1, 'impressions' => 50, 'ctr' => 0.02, 'position' => 3.0],
+        ], $rows->all());
+    }
+
+    public function test_post_no_article_links_to_is_marked_orphan_for_the_ai(): void
+    {
+        // پست «کود» را پست آبیاری لینک داده؛ «زهکشی» را هیچ پستی
+        DB::table('site_wordpress_articles')->insert([
+            ['site_id' => 1, 'title' => 'کود مناسب گلدان سرامیکی', 'url' => 'https://shop.ir/fertilizer', 'managed' => false, 'audit' => null],
+            ['site_id' => 1, 'title' => 'زهکشی گلدان سرامیکی', 'url' => 'https://shop.ir/drainage', 'managed' => false, 'audit' => json_encode(['internal_urls' => ['/fertilizer/']])],
+        ]);
+        $service = $this->service([$this->edits('گلدان خوب مهم است. [راهنما](LINK_1) را ببینید.', 'گلدان سرامیکی سنگین است و دیر خشک می‌شود.')]);
+
+        $service->generate($this->refresh());
+
+        $prompt = implode("\n", $this->prompts);
+        $this->assertMatchesRegularExpression('/\] زهکشی گلدان سرامیکی \(site post, no other article links to it yet\)/u', $prompt);
+        $this->assertMatchesRegularExpression('/\] کود مناسب گلدان سرامیکی \(site post\)/u', $prompt);
     }
 
     public function test_apply_publishes_and_revert_restores_previous_version(): void

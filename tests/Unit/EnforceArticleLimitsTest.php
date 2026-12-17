@@ -13,6 +13,9 @@ class EnforceArticleLimitsTest extends TestCase
     {
         parent::setUp();
 
+        // سناریوهای پایین با سقف اعلام‌شده نوشته شده‌اند؛ مقاله‌های اضافه‌ی پلن پولی تست جدا دارد
+        config(['seobot.subscription.article_limit_grace' => 0]);
+
         config(['database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:', 'database.connections.sqlite.foreign_key_constraints' => false]);
         DB::purge('sqlite');
 
@@ -47,6 +50,7 @@ class EnforceArticleLimitsTest extends TestCase
         Schema::create('agent_settings', function (Blueprint $t) {
             $t->id();
             $t->unsignedBigInteger('site_id');
+            $t->string('content_model')->nullable();
             $t->boolean('agent_enabled')->default(false);
             $t->timestamp('next_articles_run_at')->nullable();
             $t->timestamps();
@@ -107,9 +111,13 @@ class EnforceArticleLimitsTest extends TestCase
         $quarterlyUnder = $this->user(3, 2, 3, 59);    // 59/60 → stays
         $quarterlyFull = $this->user(4, 2, 3, 61);     // 61/60 → expire
         $failedOnly = $this->user(5, 1, 1, 9, 'failed'); // failed ones don't count
+        // 6 finished + 2 unfinished: still 6/7 → stays
+        $pausedTail = $this->user(7, 1, 1, 6);
+        DB::table('articles')->insert(['website_id' => 7, 'status' => 'paused_credit', 'created_at' => now()->subDay()]);
+        DB::table('articles')->insert(['website_id' => 7, 'status' => 'generating_sections', 'created_at' => now()->subMinutes(5)]);
 
-        // 4 articles + 3 product articles = 7/7 → expire (a failed product article doesn't count)
-        $mixed = $this->user(6, 1, 1, 4);
+        // 6 articles + 1 finished product article = 7/7 → expire; in-progress, paused and failed ones don't count
+        $mixed = $this->user(6, 1, 1, 6);
         foreach (['completed', 'pending', 'paused_credit', 'failed'] as $i => $status) {
             DB::table('product_articles')->insert(['id' => "p{$i}", 'site_id' => 6, 'status' => $status, 'created_at' => now()->subDays(2)]);
         }
@@ -126,6 +134,7 @@ class EnforceArticleLimitsTest extends TestCase
         $this->assertSame('expired', $this->subStatus($quarterlyFull));
         $this->assertFalse($this->agentEnabled(4));
         $this->assertSame('active', $this->subStatus($failedOnly));
+        $this->assertSame('active', $this->subStatus($pausedTail));
     }
 
     public function test_queued_plan_takes_over_and_agent_stays_on(): void
@@ -141,6 +150,21 @@ class EnforceArticleLimitsTest extends TestCase
         $this->assertSame('active', $this->subStatus($queued));
         $this->assertNotNull(DB::table('subscriptions')->where('id', $queued)->value('starts_at'));
         $this->assertTrue($this->agentEnabled(1));
+    }
+
+    /** پلن پولی ۴ مقاله (به ازای هر ماه) بیشتر از عدد اعلام‌شده بسته می‌شود: پرو ۷ → ۱۱، سه‌ماهه‌ی پرو پلاس ۶۰ → ۷۲. */
+    public function test_paid_plan_closes_four_articles_per_month_after_its_listed_limit(): void
+    {
+        config(['seobot.subscription.article_limit_grace' => 4]);
+        $proOver = $this->user(1, 1, 1, 10);         // ۱۰/۱۱ → بماند
+        $proFull = $this->user(2, 1, 1, 11);         // ۱۱/۱۱ → expire
+        $plusQuarter = $this->user(3, 2, 3, 70);     // ۷۰/۷۲ → بماند
+
+        $this->artisan('subscriptions:enforce-article-limits')->assertSuccessful();
+
+        $this->assertSame('active', $this->subStatus($proOver));
+        $this->assertSame('expired', $this->subStatus($proFull));
+        $this->assertSame('active', $this->subStatus($plusQuarter));
     }
 
     public function test_dry_run_changes_nothing(): void

@@ -23,8 +23,8 @@ class PlanResource extends JsonResource
             // all amounts are integer minor units (cents) of `currency`
             'currency'            => strtolower((string) config('services.stripe.currency', 'usd')),
             'price'               => $this->price,
-            'discount_percentage' => $this->discount_percentage ?? 0, 
-            'final_price'         => $this->final_price,         
+            'discount_percentage' => $this->discountPercentFor(1), // monthly discount (campaign-aware)
+            'final_price'         => $this->final_price,
             // price per purchasable period (1/3/6 months); price/final_price above are monthly
             'periods'             => array_map(fn (int $months) => [
                 'months'              => $months,
@@ -35,6 +35,8 @@ class PlanResource extends JsonResource
                 'credit'              => $this->creditFor($months),
             ], $this->availablePeriods()),
             'features'            => $this->features,
+            // کمپین فعال (بلک فرایدی) برای بنر و شمارش معکوس فرانت؛ بیرون از بازه null
+            'campaign'            => $this->is_free ? null : \App\Models\Plan::activeCampaign(),
         ];
     }
 }

@@ -137,7 +137,18 @@ public function usedKeywords(): \Illuminate\Database\Eloquent\Relations\HasMany
      */
     public function brandName(): string
     {
-        $generic = ['About us', 'Contact us', 'Home page', 'Home', 'home', 'about us', 'contact us', 'contact'];
+        // Placeholder titles of SPA sites ("Loading...") and error pages are not brand names.
+        // Compared lower-cased; covers the 8 UI languages plus common content languages.
+        $generic = [
+            'home', 'home page', 'homepage', 'about', 'about us', 'contact', 'contact us', 'shop', 'blog',
+            'startseite', 'über uns', 'kontakt', 'accueil', 'à propos', 'nous contacter', 'contact',
+            'inicio', 'sobre nosotros', 'contacto', 'início', 'sobre nós', 'contato', 'contacte-nos',
+            'chi siamo', 'contatti', 'anasayfa', 'ana sayfa', 'hakkımızda', 'iletişim',
+            'الرئيسية', 'الصفحة الرئيسية', 'من نحن', 'اتصل بنا',
+            'loading', 'loading page', 'loading...', 'please wait', 'wird geladen', 'chargement', 'cargando',
+            'carregando', 'caricamento', 'yükleniyor', 'جار التحميل',
+            'not found', 'page not found', '404', 'untitled', 'react app', 'vite app',
+        ];
         $counts = [];
 
         foreach (array_values((array) $this->crawled_pages) as $page) {
@@ -147,7 +158,7 @@ public function usedKeywords(): \Illuminate\Database\Eloquent\Relations\HasMany
             foreach (explode('|', $title) as $part) {
                 $part = trim($part, " \t-:");
 
-                if ($part === '' || in_array(mb_strtolower($part), $generic, true)
+                if ($part === '' || in_array(mb_strtolower(trim($part, ' .…')), $generic, true)
                     || preg_match_all('/\p{L}/u', $part) < 3
                     || count(preg_split('/\s+/u', $part)) > 4) {
                     continue;

@@ -12,7 +12,8 @@ class SyncSiteProductsCommand extends Command
 {
     protected $signature = 'products:sync
                             {ids?* : شناسه‌ی یک یا چند سایت (با فاصله یا کاما). بدون مقدار = همه‌ی سایت‌ها}
-                            {--queue : به‌جای اجرای مستقیم، برای هر سایت Job روی صف dispatch شود}';
+                            {--queue : به‌جای اجرای مستقیم، برای هر سایت Job روی صف dispatch شود}
+                            {--limit= : سقف محصولات سایت (sites.products_limit، حداکثر ۱۰۰۰۰)؛ اجرای مستقیم بدون سقف زمانی crawl}';
 
     protected $description = 'همگام‌سازی محصولات و دسته‌بندی‌ها برای همه‌ی سایت‌ها یا سایت‌های مشخص';
 
@@ -45,6 +46,19 @@ class SyncSiteProductsCommand extends Command
         }
 
         $useQueue = (bool) $this->option('queue');
+
+        if ($this->option('limit') !== null) {
+            $limit = (int) $this->option('limit');
+
+            if ($ids->isEmpty() || $limit < 100 || $limit > SiteProductService::MAX_ADMIN_PRODUCTS) {
+                $this->error('--limit فقط با شناسه‌ی سایت و بین ۱۰۰ تا '.SiteProductService::MAX_ADMIN_PRODUCTS.' مجاز است.');
+
+                return self::FAILURE;
+            }
+
+            (clone $query)->update(['products_limit' => $limit]);
+            $service->crawlTimeBudget = 6 * 3600;
+        }
         $this->info(($useQueue ? 'صف‌کردن' : 'همگام‌سازی')." {$total} سایت...");
 
         $ok = 0;

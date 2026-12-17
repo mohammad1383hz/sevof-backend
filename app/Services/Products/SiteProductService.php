@@ -4,7 +4,10 @@ namespace App\Services\Products;
 
 use App\Models\Site;
 use App\Models\SiteProduct;
+use App\Models\SiteConnection;
 use App\Models\SiteProductCategory;
+use App\Services\Wp\ArticlePublishService;
+use App\Services\SubscriptionService;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -24,6 +27,15 @@ class SiteProductService
 
     protected const MAX_PRODUCTS = 100;        // ووکامرس: ۱۰۰ محصول موجودِ اخیر
     protected const MAX_CRAWL_PRODUCTS = 50;   // crawl: ۵۰ محصول اخیر
+    public const MAX_REQUESTED_PRODUCTS = 5000; // cap a paid user can request (sites.products_limit); the front reads it from sync.max
+
+    // cap of this sync; a paid user can raise it with sites.products_limit
+    protected int $limit = self::MAX_PRODUCTS;
+    protected int $crawlLimit = self::MAX_CRAWL_PRODUCTS;
+    protected int $crawlUrlCap = self::MAX_CRAWL_URLS;
+    protected const CRAWL_TIME_BUDGET = 600;   // seconds; below the job timeout (870) so partial results are still saved
+    public const MAX_ADMIN_PRODUCTS = 10000;   // cap of products_limit an admin sets with products:sync --limit
+    public ?int $crawlTimeBudget = null;      // a direct console run (no job timeout) may raise it
 
     protected const CONNECT_TIMEOUT = 8;       // ثانیه؛ بعد از آن ConnectionException
 
@@ -32,28 +44,52 @@ class SiteProductService
 
     protected array $lastmods = []; // url => timestamp (از lastmod سایت‌مپ)
 
+    // the site's own Store API is broken (e.g. 500) and the Sevof Connector plugin is connected: the rest of this sync goes through the plugin
+    protected ?SiteConnection $plugin = null;
+    protected bool $viaPlugin = false;
+    protected int $pluginLastSecond = 0;
+
+    /** The service may live between jobs; network state starts fresh for each run. */
+    protected function resetHttp(Site $site): void
+    {
+        $connection = $site->connection;
+        $this->plugin = $connection && $connection->isConnected() && $connection->wp_url ? $connection : null;
+        $this->viaPlugin = false;
+    }
+
     public function sync(Site $site): array
     {
-        // سرویس ممکن است بین جاب‌ها زنده بماند؛ وضعیت هر sync از نو
+        $this->resetHttp($site);
         $this->lastmods = [];
 
-        // بدون میکروثانیه تا ردیف‌های همین sync اشتباهاً «قدیمی» حساب نشوند
+        // when the paid plan ends, the next sync falls back to the default cap
+        $requested = $site->products_limit && $site->user
+            && app(SubscriptionService::class)->hasActivePaidPlan($site->user)
+            ? min((int) $site->products_limit, self::MAX_ADMIN_PRODUCTS)
+            : 0;
+        $this->limit = max(self::MAX_PRODUCTS, $requested);
+        $this->crawlLimit = max(self::MAX_CRAWL_PRODUCTS, $requested);
+        // crawled sites: non-product / out-of-stock pages use URLs too, so twice as many
+        $this->crawlUrlCap = max(self::MAX_CRAWL_URLS, $requested * 2);
+
+        // no microseconds, so rows of this very sync are not counted as "old"
         $startedAt = now()->startOfSecond();
 
         // Shopify store connected via OAuth → read the catalog from the Admin API (no crawling).
         $shopify = $site->shopifyConnection;
 
         if ($shopify?->isConnected()) {
-            [$productsCount, $complete] = app(\App\Services\Shopify\ShopifyProductSync::class)->sync($site, $shopify);
+            [$productsCount, $complete] = app(\App\Services\Shopify\ShopifyProductSync::class)->sync($site, $shopify, $this->limit);
             $isWordpress = $isWoocommerce = false;
             $site->update(['is_wordpress' => false, 'is_woocommerce' => false]);
         } else {
             // تشخیص وردپرس + صفحه‌ی اول محصولات + صفحه‌ی اول دسته‌ها، همه هم‌زمان
             [$isWordpress, $productsFirst, $categoriesFirst] = $this->probe($site);
 
-            // Store API خودش مدرک کافی است؛ به /wp-json/ ریشه وابسته نیست
-            $isWoocommerce = $this->isList($productsFirst) || $this->detectWoocommerce($site);
-            $isWordpress = $isWordpress || $isWoocommerce;
+            // the Store API alone is enough evidence; it doesn't depend on the /wp-json/ root
+            $isWoocommerce = $this->isList($productsFirst) || $this->detectWoocommerce($site) || $this->pluginSeesWoocommerce();
+            // REST closed (e.g. a "Disable REST API" plugin answering 403) but the site is WordPress: home page HTML markers
+            $isWordpress = $isWordpress || $isWoocommerce || $this->htmlLooksLikeWordpress($site);
 
             // سایتی که قبلاً ووکامرسی ثبت شده، با یک خطای موقت نباید به crawl برود
             if (! $isWoocommerce && $site->is_woocommerce) {
@@ -85,8 +121,10 @@ class SiteProductService
             }
         }
 
-        // is_shop را AI در AnalyzeSiteJob تعیین می‌کند؛ اینجا فقط زمان sync ثبت می‌شود.
-        $site->update(['products_synced_at' => now()]);
+        // ووکامرس با محصول واقعی قطعاً فروشگاهی است؛ تشخیص AI سایت‌هایی را که سبد خرید/درگاه ندارند
+        // فروشگاهی نمی‌بیند و بدون این، «سئوی محصولات» در پنل غیرفعال می‌ماند.
+        $site->update(['products_synced_at' => now()]
+            + ($isWoocommerce && $productsCount > 0 ? ['is_shop' => true] : []));
 
         $isShop = (bool) $site->is_shop;
 
@@ -140,11 +178,14 @@ class SiteProductService
      */
     public function upgradeCrawledToWoocommerce(Site $site, bool $protect = false, bool $dryRun = false): array
     {
+        $this->resetHttp($site);
 
         $stats = ['total' => 0, 'upgraded' => 0, 'outofstock' => 0, 'clash' => [], 'unmatched' => [], 'complete' => false];
 
         if (! $this->detectWoocommerce($site)) {
-            throw new \RuntimeException('The WooCommerce Store API is unavailable; upgrade is not possible.');
+            throw new \RuntimeException($this->plugin
+                ? 'The WooCommerce Store API is unavailable and the Sevof Connector plugin did not return the products either (update the plugin); upgrade is not possible.'
+                : 'The WooCommerce Store API is unavailable and the Sevof Connector plugin is not connected; upgrade is not possible.');
         }
 
         $crawled = SiteProduct::where('site_id', $site->id)
@@ -223,7 +264,8 @@ class SiteProductService
         // پاس ۱: همه‌ی محصولات Store API (بدون فیلتر موجودی) و تطبیق با مسیر آدرس
         $base = rtrim($site->url, '/').'/wp-json/wc/store/v1/products';
 
-        $stats['complete'] = $this->fetchAllPages(
+        // چند ردیف crawled: هر کدام با slug (پاس ۲) سریع‌تر از گرفتن کل فروشگاه است؛ karenprint.com: ۳۷۰۲ محصول، هر صفحه‌ی ۱۰۰تایی ۵MB و ۳۰ ثانیه
+        $stats['complete'] = $crawled->count() <= self::PER_PAGE || $this->fetchAllPages(
             $base,
             ['orderby' => 'date', 'order' => 'desc'],
             function (array $items) use (&$byPath, &$seen, &$stats, $apply, $site, $categoryMap) {
@@ -269,6 +311,11 @@ class SiteProductService
 
             [$row, $outOfStock] = $c->url ? $this->fetchWoocommerceRow($site, $c->url) : [null, false];
 
+            // محصول مخفی از کاتالوگ با slug در Store API نمی‌آید ولی با ID می‌آید (karenprint.com)
+            if ($row === null && ! $outOfStock && $c->url && ($id_ = $this->wooIdFromHtml((string) $this->publicPageHtml($c->url))) !== null) {
+                [$row, $outOfStock] = $this->fetchWoocommerceRowById($site, $id_, $c->url);
+            }
+
             if ($outOfStock) {
                 $seen[$id] = true;
                 $stats['outofstock']++;
@@ -311,6 +358,19 @@ class SiteProductService
         return $url.(str_contains($url, '?') ? '&' : '?').http_build_query($query);
     }
 
+    /** Public page HTML; null when the page is unavailable. */
+    public function publicPageHtml(string $url): ?string
+    {
+        if (! preg_match('#^https?://#i', $url)) {
+            return null;
+        }
+
+        $response = $this->getOne($url, [], 20);
+
+        // صفحه‌ی چالش ضدربات هاست (مثل _dgjsc روی tebsis.com) با 200 و زیر ۱KB می‌آید؛ هیچ صفحه‌ی محصول واقعی‌ای این‌قدر کوچک نیست
+        return $response instanceof Response && $response->successful() && strlen($response->body()) >= 3000 ? $response->body() : null;
+    }
+
     /**
      * One GET request.
      */
@@ -328,6 +388,125 @@ class SiteProductService
      * @return array<int|string, Response|null>
      */
     protected function poolGet(array $requests): array
+    {
+        $viaPlugin = $this->viaPlugin
+            ? array_filter($requests, fn ($r) => $this->pluginRoute($r) !== null)
+            : [];
+        $results = $this->pluginPool($viaPlugin) + $this->poolGetDirect(array_diff_key($requests, $viaPlugin));
+
+        if ($this->viaPlugin || ! $this->plugin) {
+            return $results;
+        }
+
+        // Store API جواب درست نداد (مثلاً 500 خود سایت): همان‌ها از افزونه؛ اگر افزونه جواب داد بقیه هم از افزونه
+        $failed = [];
+
+        foreach ($requests as $key => $r) {
+            $res = $results[$key] ?? null;
+
+            if ((! $res instanceof Response || ! $res->successful()) && $this->pluginRoute($r) !== null) {
+                $failed[$key] = $r;
+            }
+        }
+
+        if ($failed === []) {
+            return $results;
+        }
+
+        $fromPlugin = $this->pluginPool($failed);
+
+        if (! collect($fromPlugin)->contains(fn ($res) => $res instanceof Response && $res->successful())) {
+            $this->plugin = null; // افزونه‌ی قدیمی یا بی‌ووکامرس؛ در این کار دوباره امتحان نمی‌شود
+
+            return $results;
+        }
+
+        $sample = $results[array_key_first($failed)] ?? null;
+
+        Log::warning('[SiteProductService] Store API سایت خطا داد، محصولات از طریق افزونه‌ی یوتیکس', [
+            'site_connection_id' => $this->plugin->id,
+            'sample_url' => reset($failed)['url'],
+            'sample_status' => $sample instanceof Response ? $sample->status() : null,
+        ]);
+
+        $this->viaPlugin = true;
+
+        return array_replace($results, $fromPlugin);
+    }
+
+    /**
+     * مسیر Store API (/wp-json/wc/store/v1/products... یا ?rest_route=) → مسیر هم‌شکل افزونه.
+     * خروجی: [path با query, مسیر امضا] یا null برای درخواست‌های غیر Store API.
+     */
+    protected function pluginRoute(array $r): ?array
+    {
+        $query = (array) ($r['query'] ?? []);
+        $path = (string) parse_url((string) $r['url'], PHP_URL_PATH);
+
+        if (isset($query['rest_route'])) {
+            $route = (string) $query['rest_route'];
+            unset($query['rest_route']);
+        } elseif (($pos = strpos($path, '/wp-json/')) !== false) {
+            $route = substr($path, $pos + 8);
+        } else {
+            return null;
+        }
+
+        if (! preg_match('#^/wc/store/v1/products(/categories|/\d+)?/?$#', $route, $m)) {
+            return null;
+        }
+
+        $signing = 'sevof-connector/v1/store/products'.($m[1] ?? '');
+
+        return ['/index.php?rest_route=/'.$signing.($query ? '&'.http_build_query($query) : ''), $signing];
+    }
+
+    /**
+     * Signed requests to the plugin, one after another.
+     * لیست‌ها {items,total,pages} برمی‌گردند و مثل Store API به لیست + هدر X-WP-TotalPages تبدیل می‌شوند.
+     */
+    protected function pluginPool(array $requests): array
+    {
+        $out = [];
+
+        foreach ($requests as $key => $r) {
+            [$path, $signing] = $this->pluginRoute($r);
+
+            // امضا فقط به ثانیه وابسته است؛ دو درخواست هم‌مسیر در یک ثانیه را افزونه replay (409) می‌داند
+            while (time() === $this->pluginLastSecond) {
+                usleep(100000);
+            }
+
+            $this->pluginLastSecond = time();
+            $res = app(ArticlePublishService::class)->signedRequest($this->plugin, 'GET', $path, [], $signing);
+
+            if (! isset($res['status_code'])) {
+                $out[$key] = null; // خطای شبکه
+
+                continue;
+            }
+
+            $body = $res['body'] ?? null;
+            $headers = ['Content-Type' => 'application/json'];
+
+            if (is_array($body) && is_array($body['items'] ?? null)) {
+                $headers['X-WP-Total'] = (string) (int) ($body['total'] ?? 0);
+                $headers['X-WP-TotalPages'] = (string) (int) ($body['pages'] ?? 0);
+                $body = array_values($body['items']);
+            }
+
+            $out[$key] = new Response(new \GuzzleHttp\Psr7\Response(
+                (int) $res['status_code'],
+                $headers,
+                (string) json_encode($body ?? (object) [], self::JSON_FLAGS)
+            ));
+        }
+
+        return $out;
+    }
+
+    /** @return array<int|string, Response|null> */
+    protected function poolGetDirect(array $requests): array
     {
         if ($requests === []) {
             return [];
@@ -364,7 +543,21 @@ class SiteProductService
             $results[$key] = $res instanceof Response ? $res : null;
         }
 
-        return $results;
+        return array_map(fn ($res) => $res instanceof Response ? $this->withoutBom($res) : $res, $results);
+    }
+
+    /** BOM که قالب/افزونه‌ی سایت پیش از JSON چاپ می‌کند json() را null می‌کند (karenprint.com) */
+    protected function withoutBom(Response $res): Response
+    {
+        $body = $res->body();
+
+        if (! str_starts_with($body, "\xEF\xBB\xBF")) {
+            return $res;
+        }
+
+        return new Response($res->toPsrResponse()->withBody(
+            \GuzzleHttp\Psr7\Utils::streamFor((string) preg_replace('/^(?:\xEF\xBB\xBF)+/', '', $body))
+        ));
     }
 
     // =====================================================================
@@ -389,7 +582,8 @@ class SiteProductService
                 'products' => [
                     'url' => $root.'/wp-json/wc/store/v1/products',
                     'query' => [
-                        'stock_status' => ['instock'], 'orderby' => 'date', 'order' => 'desc',
+                        // پیش‌سفارش هم قابل فروش است (bordarshib.com: هر ۶۱ محصول کاتالوگی onbackorder بودند و صفر محصول می‌آمد)
+                        'stock_status' => ['instock', 'onbackorder'], 'orderby' => 'date', 'order' => 'desc',
                         'per_page' => self::PER_PAGE, 'page' => 1,
                     ],
                     'timeout' => 30,
@@ -470,6 +664,38 @@ class SiteProductService
         }
 
         return false;
+    }
+
+    /**
+     * Store API از سرور ما جواب نداد (لینک بین‌الملل کند، فایروال)، ولی افزونه‌ی وصل‌شده ووکامرس را می‌بیند (sabaled.com):
+     * محصولات از افزونه خوانده می‌شوند؛ وگرنه سایت crawl می‌شد و محصولاتش در سئوی محصول قابل انتشار نبودند.
+     */
+    protected function pluginSeesWoocommerce(): bool
+    {
+        if (! $this->plugin) {
+            return false;
+        }
+
+        $response = $this->pluginPool([['url' => '/wp-json/wc/store/v1/products', 'query' => ['per_page' => 1]]])[0] ?? null;
+
+        if (! $this->isList($response)) {
+            return false;
+        }
+
+        $this->viaPlugin = true;
+
+        return true;
+    }
+
+    protected function htmlLooksLikeWordpress(Site $site): bool
+    {
+        try {
+            $html = $this->getOne(rtrim($site->url, '/').'/', [], 15)?->body() ?? '';
+        } catch (Throwable $e) {
+            return false;
+        }
+
+        return (bool) preg_match('#/wp-(?:content|includes)/|<meta[^>]+generator[^>]+WordPress#i', $html);
     }
 
     protected function isList(mixed $response): bool
@@ -731,7 +957,7 @@ class SiteProductService
 
         $complete = $this->fetchAllPages(
             $base,
-            ['stock_status' => ['instock'], 'orderby' => 'date', 'order' => 'desc'],
+            ['stock_status' => ['instock', 'onbackorder'], 'orderby' => 'date', 'order' => 'desc'],
             function (array $items) use ($site, $categoryExternalToId, &$count) {
                 $rows = $this->mapWoocommerceItems($site, $items, $categoryExternalToId);
                 $count += $this->upsertProducts($rows, self::MAX_PRODUCTS - $count);
@@ -746,13 +972,20 @@ class SiteProductService
         return [$count, $complete || $count >= self::MAX_PRODUCTS];
     }
 
-    protected function mapWoocommerceItems(Site $site, array $items, array $categoryExternalToId): array
+    protected function mapWoocommerceItems(Site $site, array $items, array $categoryExternalToId, bool $keepOutOfStock = false): array
     {
         $rows = [];
         $now = now();
 
         foreach ($items as $item) {
-            if (! is_array($item) || ! isset($item['id']) || ! ($item['is_in_stock'] ?? true)) {
+            if (! is_array($item) || ! isset($item['id'])) {
+                continue;
+            }
+
+            $inStock = (bool) ($item['is_in_stock'] ?? true);
+
+            // آپدیت روزانه ردیف ناموجود را هم می‌خواهد (تا stock_status نوشته شود)؛ sync اولیه فقط موجودها را اضافه می‌کند
+            if (! $inStock && ! $keepOutOfStock) {
                 continue;
             }
 
@@ -783,7 +1016,7 @@ class SiteProductService
                 'sale_price' => $this->minorToPrice($prices['sale_price'] ?? null, $divisor),
                 'currency' => $prices['currency_code'] ?? null,
                 'images' => json_encode(collect($item['images'] ?? [])->pluck('src')->all(), self::JSON_FLAGS),
-                'stock_status' => 'instock',
+                'stock_status' => $inStock ? 'instock' : 'outofstock',
                 'raw_data' => json_encode($item, self::JSON_FLAGS),
                 'created_at' => $now,
                 'updated_at' => $now,
@@ -807,6 +1040,7 @@ class SiteProductService
         $categoryCache = [];
         $pathCache = [];
         $productsCount = 0;
+        $deadline = microtime(true) + ($this->crawlTimeBudget ?? self::CRAWL_TIME_BUDGET);
 
         foreach (array_chunk($urls, self::CRAWL_CONCURRENCY) as $chunk) {
             if ($productsCount >= self::MAX_CRAWL_PRODUCTS) {
@@ -942,6 +1176,38 @@ class SiteProductService
      * ذخیره‌ی دسته‌ای با سقف $limit. تعداد ردیف‌های واقعاً ذخیره‌شده را برمی‌گرداند.
      * توجه: upsert از cast های مدل رد می‌شود، به همین دلیل آرایه‌ها بالاتر json_encode شده‌اند.
      */
+    /**
+     * همان محصول با slug دیگری آمده (darmantakht.com: اول از خزش با slug=md5(url)، بعد از اتصال ووکامرس با slug واقعی):
+     * ردیف قبلی slug تازه را می‌گیرد تا upsert همان ردیف را به‌روز کند و id عوض نشود؛ وگرنه ردیف قدیمی پاک می‌شود
+     * و مقاله‌ی محصول و سئوی محصولی که به آن id اشاره می‌کنند منتشر نمی‌شوند.
+     */
+    protected function adoptRowsWithSameUrl(array $rows): void
+    {
+        $key = fn ($url) => $url ? rtrim(mb_strtolower(rawurldecode((string) $url)), '/') : '';
+
+        foreach (collect($rows)->groupBy('site_id') as $siteId => $siteRows) {
+            $existing = SiteProduct::where('site_id', $siteId)->whereNotNull('url')->get(['id', 'slug', 'url']);
+            $taken = array_fill_keys($existing->pluck('slug')->all(), true);
+            $byUrl = [];
+            foreach ($existing as $product) {
+                $byUrl[$key($product->url)] ??= $product;
+            }
+
+            foreach ($siteRows as $row) {
+                $url = $key($row['url'] ?? null);
+                $old = $url !== '' ? ($byUrl[$url] ?? null) : null;
+
+                if (! $old || $old->slug === $row['slug'] || isset($taken[$row['slug']])) {
+                    continue;
+                }
+
+                SiteProduct::whereKey($old->id)->update(['slug' => $row['slug']]);
+                unset($taken[$old->slug], $byUrl[$url]);
+                $taken[$row['slug']] = true;
+            }
+        }
+    }
+
     protected function upsertProducts(array $rows, int $limit = PHP_INT_MAX): int
     {
         if ($rows === [] || $limit <= 0) {
@@ -963,6 +1229,7 @@ class SiteProductService
         }
 
         $rows = array_slice(array_values($unique), 0, $limit);
+        $this->adoptRowsWithSameUrl($rows);
         $updateColumns = array_values(array_diff(array_keys($rows[0]), ['site_id', 'slug', 'created_at']));
 
         foreach (array_chunk($rows, self::UPSERT_CHUNK) as $chunk) {
@@ -1041,6 +1308,17 @@ class SiteProductService
 
             if ($urls !== []) {
                 break;
+            }
+        }
+
+        // sitemapهای اعلام‌شده در robots.txt (حتی روی دامنه‌ی دیگر، مثل backend.pichonline.com/sitemap/products.xml)
+        if ($urls === []) {
+            $robots = $this->getOne($root.'/robots.txt');
+
+            if ($robots?->successful()) {
+                preg_match_all('/^\s*sitemap\s*:\s*(\S+)/im', $robots->body(), $m);
+                $declared = array_values(array_unique($m[1] ?? []));
+                $urls = $declared ? $this->expandSitemap($declared, 0) : [];
             }
         }
 
@@ -1141,7 +1419,8 @@ class SiteProductService
             return $locs;
         }
 
-        $children = array_values(array_filter($locs, fn ($u) => (bool) preg_match('/\.xml(\?.*)?$/i', $u)));
+        // اسلش آخر هم مجاز است: sitemapهای لاراولی مثل lona.pet/sitemap-product.xml/
+        $children = array_values(array_filter($locs, fn ($u) => (bool) preg_match('/\.xml\/?(\?.*)?$/i', $u)));
 
         if ($children === []) {
             return $locs;
@@ -1341,6 +1620,7 @@ class SiteProductService
      */
     public function importFromUrl(Site $site, string $rawUrl): array
     {
+        $this->resetHttp($site);
 
         $url = $this->normalizeProductUrl($rawUrl);
 
@@ -1510,6 +1790,113 @@ class SiteProductService
         ]);
 
         return $this->importOk('created', $product);
+    }
+
+    /**
+     * همه‌ی محصولات موجودِ یک دسته‌ی ووکامرس (با زیردسته‌ها) با لینک دسته؛ is_manual تا sync بعدی پاکشان نکند.
+     * shortcut: هم‌زمان در خود درخواست اجرا می‌شود؛ دسته‌ی چند هزار محصولی ممکن است به timeout وب‌سرور بخورد → در آن صورت جاب شود.
+     * خروجی: ['ok' => bool, 'count' => int, 'category' => string|null, 'message' => string|null]
+     */
+    public function importCategoryFromUrl(Site $site, string $rawUrl): array
+    {
+        $this->resetHttp($site);
+        $fail = fn (string $message) => ['ok' => false, 'count' => 0, 'category' => null, 'message' => $message];
+
+        $url = $this->normalizeProductUrl($rawUrl);
+
+        if ($url === null) {
+            return $fail('The link is not valid.');
+        }
+
+        $shopify = $site->shopifyConnection;
+
+        // Shopify: a collection link (/collections/{handle}); the storefront may use the primary domain or *.myshopify.com
+        if ($shopify?->isConnected()) {
+            if (! preg_match('#/collections/([^/?\#]+)#i', $url, $m)) {
+                return $fail('This is not a collection link. Open the collection in your store and copy its address (…/collections/name).');
+            }
+
+            $result = app(\App\Services\Shopify\ShopifyProductSync::class)
+                ->importCollection($site, $shopify, mb_strtolower(urldecode($m[1])), self::MAX_REQUESTED_PRODUCTS);
+
+            if ($result === null) {
+                return $fail('No collection with this link was found in your Shopify store.');
+            }
+
+            if ($result['count'] === 0) {
+                return $fail('No active products were found in this collection.');
+            }
+
+            $site->update(['is_shop' => true]);
+            $this->applySiteCurrency($site);
+
+            return ['ok' => true, 'count' => $result['count'], 'category' => $result['title'], 'message' => null];
+        }
+
+        if (! $this->sameHost($url, (string) $site->url)) {
+            return $fail('This link does not belong to '.$site->domain.'.');
+        }
+
+        if (! $site->is_woocommerce) {
+            return $fail('Adding a whole category by its link works for WooCommerce and Shopify stores; add products one by one with their links.');
+        }
+
+        $root = rtrim((string) $site->url, '/').'/wp-json/wc/store/v1/products';
+        $path = mb_strtolower($this->pathOf($url));
+        $slug = mb_strtolower(urldecode($this->lastSegment($url)));
+        $category = null;
+
+        $this->fetchAllPages($root.'/categories', ['hide_empty' => true], function (array $page) use (&$category, $path, $slug) {
+            foreach ($page as $c) {
+                if ($category === null && is_array($c) && isset($c['id'])
+                    && (mb_strtolower($this->pathOf((string) ($c['permalink'] ?? ''))) === $path
+                        || mb_strtolower(urldecode((string) ($c['slug'] ?? ''))) === $slug)) {
+                    $category = $c;
+                }
+            }
+        }, null, fn () => $category !== null);
+
+        if ($category === null) {
+            return $fail('This link is not a product category page (with products) on the site.');
+        }
+
+        $max = self::MAX_REQUESTED_PRODUCTS;
+        $count = 0;
+        $categoryMap = SiteProductCategory::where('site_id', $site->id)->pluck('id', 'external_id')->all();
+
+        $this->fetchAllPages(
+            $root,
+            ['category' => $category['id'], 'stock_status' => ['instock', 'onbackorder'], 'orderby' => 'date', 'order' => 'desc'],
+            function (array $items) use ($site, &$categoryMap, &$count, $max) {
+                $missing = collect($items)->pluck('categories')->flatten(1)
+                    ->filter(fn ($c) => is_array($c) && isset($c['id']) && ! isset($categoryMap[(string) $c['id']]))
+                    ->unique('id')->all();
+                $categoryMap += $this->ensureWoocommerceCategories($site, $missing);
+
+                $rows = array_map(fn ($row) => $row + ['is_manual' => true], $this->mapWoocommerceItems($site, $items, $categoryMap));
+                $count += $this->upsertProducts($rows, $max - $count);
+            },
+            null,
+            fn () => $count >= $max
+        );
+
+        if ($count === 0) {
+            return $fail('No in-stock products were found in this category.');
+        }
+
+        if (! $site->is_shop) {
+            $site->update(['is_shop' => true]);
+        }
+
+        $this->applySiteCurrency($site);
+
+        Log::info('[SiteProductService] محصولات دسته با لینک اضافه شد', [
+            'site_id' => $site->id,
+            'category_id' => $category['id'],
+            'count' => $count,
+        ]);
+
+        return ['ok' => true, 'count' => $count, 'category' => $this->decode($category['name'] ?? ''), 'message' => null];
     }
 
     protected function importOk(string $status, SiteProduct $product): array

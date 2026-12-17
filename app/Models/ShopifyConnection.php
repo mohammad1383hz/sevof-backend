@@ -15,6 +15,8 @@ class ShopifyConnection extends Model
     {
         return [
             'access_token' => 'encrypted',
+            'past_posts_synced_at' => 'datetime',
+            'past_posts_sync_started_at' => 'datetime',
         ];
     }
 

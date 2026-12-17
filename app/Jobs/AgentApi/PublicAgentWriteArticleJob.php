@@ -71,15 +71,6 @@ class PublicAgentWriteArticleJob implements ShouldQueue
                 'faq_schema' => $meta['faq_schema'] ?? null,
             ]);
 
-            try {
-                $review = $writer->reviewArticle($this->article);
-                $this->article->update([
-                    'seo_score' => min(100, max(0, (int) ($review['seo_score'] ?? 0))),
-                    'seo_review' => $review,
-                ]);
-            } catch (Throwable $exception) {
-                report($exception);
-            }
         }
 
         $this->article->update([

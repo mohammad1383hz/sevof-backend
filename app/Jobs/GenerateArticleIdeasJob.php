@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Models\AgentSetting;
 use App\Models\ArticleIdea;
 use App\Models\EntityKeyword;
 use App\Models\Site;
@@ -49,8 +50,15 @@ class GenerateArticleIdeasJob implements ShouldQueue
                 $this->entityScope,
             );
 
-            DB::transaction(function () use ($ideas) {
+            // ایده‌ی اتوماسیون در حالت «تأیید موضوع» تا تأیید صاحب سایت از صف نوشتن بیرون است
+            $awaitingApproval = $this->source === 'agent'
+                && (bool) AgentSetting::where('site_id', $this->site->id)->value('require_idea_approval');
+
+            DB::transaction(function () use ($ideas, $awaitingApproval) {
                 foreach ($ideas as $idea) {
+                    // موضوعی که بازنویسیِ یکی از پست‌های خود صاحب سایت است: اتوماسیون بدون تأیید او نمی‌نویسدش
+                    $needsApproval = $awaitingApproval
+                        || ($this->source === 'agent' && ! empty($idea['duplicate_of_site_post']));
                     // Log::info($idea['category']);
                     // Log::info($idea['tags']);
 
@@ -71,8 +79,14 @@ class GenerateArticleIdeasJob implements ShouldQueue
                         'target_url'       => $idea['target_url'] ?? null,
                         'target_url_title' => $idea['target_url_title'] ?? null,
                         'priority'         => $idea['priority'] ?? 50,
+                        // امتیاز تقاضای واقعی جستجو (SearchDemandService)؛ null یعنی بررسی نشد
+                        'seo_score'        => $idea['seo_score'] ?? null,
+                        'score_breakdown'  => $idea['score_breakdown'] ?? null,
+                        'scored_at'        => isset($idea['seo_score']) ? now() : null,
                         'outline'          => $idea['outline'] ?? [],
                         'status'           => 'suggested',
+                        'autopilot_excluded' => $needsApproval,
+                        'awaiting_approval' => $needsApproval,
                         'ai_raw_response'  => [
                             ...$idea,
                             'generation_mode' => $this->mode,

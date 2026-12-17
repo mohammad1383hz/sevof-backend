@@ -25,6 +25,8 @@ class ArticleRefresh extends Model
     public const REASON_DECLINING = 'declining';
     public const REASON_LOW_CTR = 'low_ctr';
     public const REASON_MANUAL = 'manual';
+    /** لینک از این پست قدیمی به مقاله‌ی تازه‌ی یوتیکس (InboundLinkService) */
+    public const REASON_INBOUND_LINK = 'inbound_link';
 
     /** مقاله‌ای که با یوتیکس ساخته شده، یا پست قدیمی خود سایت (آپدیت مقاله‌های گذشته). */
     public const SOURCE_ARTICLE = 'article';
@@ -32,6 +34,8 @@ class ArticleRefresh extends Model
 
     public const TRIGGER_MANUAL = 'manual';
     public const TRIGGER_AGENT = 'agent';
+    /** خودکار، بعد از انتشار مقاله‌ی تازه (ستون ۱۰ کاراکتری است) */
+    public const TRIGGER_LINK = 'link';
 
     protected $guarded = ['id'];
 

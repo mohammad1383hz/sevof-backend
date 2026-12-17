@@ -13,6 +13,7 @@ use App\Jobs\GenerateArticleSectionJob;
 use App\Jobs\StartArticleGenerationJob;
 use App\Models\Article;
 use App\Models\ArticleIdea;
+use App\Models\ArticleRefresh;
 use App\Models\ArticleSection;
 use App\Models\Site;
 use App\Services\AI\ArticleWriterService;
@@ -22,7 +23,9 @@ use App\Services\CloudflareImageService;
 use App\Services\Image\ImageFileName;
 use App\Services\Image\ImageGenerationService;
 use App\Services\Image\ImageModelResolver;
+use App\Services\SearchConsoleInsightsService;
 use App\Services\SubscriptionService;
+use App\Support\PageUrl;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Bus;
@@ -67,12 +70,17 @@ class ArticleController extends Controller
             'status',
             'publish_status',
             'wp_permalink',
+            'wp_post_id',
+            'shopify_url',
             'seo_score',
             'word_count',
             'completed_at',
             'published_at',
             'created_at',
         ]);
+
+        $siteRoot = rtrim((string) $site->url, '/');
+        $wpRoot = rtrim((string) ($site->connection?->wp_url ?: $site->url), '/');
 
         $failedArticleIds = $articles->where('publish_status', 'failed')->pluck('id');
 
@@ -87,8 +95,15 @@ class ArticleController extends Controller
                 ->keyBy('article_id');
         }
 
-        $articles = $articles->map(function (Article $article) use ($latestPublishErrors): array {
+        $articles = $articles->map(function (Article $article) use ($latestPublishErrors, $siteRoot, $wpRoot): array {
             $data = $article->toArray();
+
+            // "View" link: Shopify articles have their storefront URL; a WordPress draft (?p=) is a 404 for visitors → the edit screen
+            $data['view_url'] = match (true) {
+                (bool) $article->shopify_url => $article->shopify_url,
+                $article->publish_status === 'draft' && $article->wp_post_id => $wpRoot.'/wp-admin/post.php?post='.$article->wp_post_id.'&action=edit',
+                default => $article->wp_permalink,
+            };
 
             if ($article->publish_status === 'failed') {
                 $log = $latestPublishErrors->get($article->id);
@@ -122,7 +137,7 @@ class ArticleController extends Controller
      * باعث می‌شد بعد از تولید دوباره‌ی تصویر، فرانت تا رفرشِ دستیِ صفحه (که
      * show() را دوباره صدا می‌زد) این فیلدها را نداشته باشد.
      */
-    private function transformArticleForResponse(Article $article): array
+    public function transformArticleForResponse(Article $article): array
     {
         // مهم: هیچ orderBy دستی‌ای اینجا نمی‌ذاریم؛ ترتیب توسط خودِ متد
         // sections() روی مدل Article تعیین می‌شه (orderBy('position'))،
@@ -171,7 +186,81 @@ class ArticleController extends Controller
             return $sectionArray;
         });
 
+        $data['google_research'] = $this->googleResearch($article);
+        $data['inbound_links'] = $this->inboundLinks($article);
+
         return $data;
+    }
+
+    /** پست‌های قدیمی سایت که بعد از انتشار به این مقاله لینک داده‌اند (InboundLinkService). */
+    protected function inboundLinks(Article $article): array
+    {
+        $hash = PageUrl::hash(SearchConsoleInsightsService::publicUrl($article));
+        if (! $hash || $article->publish_status !== 'published') {
+            return [];
+        }
+
+        // اول فقط شناسه‌ها؛ مرتب‌کردن ردیف‌های کامل (متن مقاله در before/after) «Out of sort memory» می‌داد
+        $ids = ArticleRefresh::where('site_id', $article->website_id)
+            ->where('reason', ArticleRefresh::REASON_INBOUND_LINK)
+            ->whereIn('status', [ArticleRefresh::STATUS_APPLIED, ArticleRefresh::STATUS_REVERTED])
+            ->latest('id')
+            ->limit(200)
+            ->pluck('id');
+
+        return ArticleRefresh::whereIn('id', $ids)
+            ->with('wordpressArticle:id,title,url')
+            ->latest('id')
+            ->get()
+            ->filter(fn (ArticleRefresh $r) => PageUrl::hash($r->after['links'][0]['url'] ?? null) === $hash)
+            ->map(fn (ArticleRefresh $r) => [
+                'post_title' => $r->wordpressArticle?->title,
+                'post_url' => $r->wordpressArticle?->url,
+                'anchor' => $r->after['links'][0]['anchor'] ?? null,
+                'status' => $r->status,
+                'applied_at' => $r->applied_at?->toISOString(),
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * آنچه قبل از نوشتن درباره‌ی گوگل فهمیدیم، برای نمایش به کاربر: تقاضای واقعی عبارت هدف
+     * و صفحه‌ی اول گوگل (SerpCompetitorService). اسنیپت‌ها و تیترهای کامل فرستاده نمی‌شوند.
+     */
+    protected function googleResearch(Article $article): ?array
+    {
+        $idea = $article->idea;
+        $demand = $idea?->score_breakdown['demand'] ?? null;
+        $serp = is_array($idea?->serp_data) && isset($idea->serp_data['results']) ? $idea->serp_data : null;
+
+        if (! $demand && ! $serp) {
+            return null;
+        }
+
+        return [
+            'demand' => $demand ? array_intersect_key($demand, array_flip(['phrase', 'source', 'impressions', 'score'])) : null,
+            'serp' => $serp ? [
+                'query' => $serp['query'],
+                'fetched_at' => $serp['fetched_at'],
+                'serp_type' => $serp['serp_type'],
+                'types' => $serp['types'],
+                'own_position' => $serp['own_position'],
+                'median_words' => $serp['median_words'],
+                'recommended_words' => $serp['recommended_words'],
+                'references' => collect($serp['references'] ?? [])->map(fn ($r) => ['title' => $r['title'], 'url' => $r['url'], 'source' => $r['source']])->values(),
+                'results' => collect($serp['results'])->map(fn ($r) => [
+                    'position' => $r['position'],
+                    'title' => $r['title'],
+                    'domain' => $r['domain'],
+                    'link' => $r['link'] ?: null,
+                    'type' => $r['type'],
+                    'own' => (bool) $r['own'],
+                    'words' => $r['words'] ?? null,
+                    'headings' => count($r['headings'] ?? []),
+                ])->values(),
+            ] : null,
+        ];
     }
 
     private function generateArticleImage(
@@ -183,9 +272,11 @@ class ArticleController extends Controller
         Article $article,
         string $context,
         ?string $fileName = null,
+        string $aspectRatio = '16:9',
     ): array {
         try {
-            $result = $imageService->generate($user, $modelId, $prompt, $userIsPro, fileName: $fileName);
+            $result = $imageService->generate($user, $modelId, $prompt, $userIsPro, fileName: $fileName, aspectRatio: $aspectRatio,
+                referenceImages: app(\App\Services\Image\ProductReferenceImages::class)->forArticle($article));
 
             return ['ok' => true, 'path' => $result['path'], 'url' => $result['url']];
         } catch (ImageModelRequiresProException|ImageModelNotAvailableException $e) {
@@ -230,7 +321,9 @@ class ArticleController extends Controller
         $validated = $request->validate([
             'prompt' => ['required', 'string', 'min:3', 'max:2000'],
             'model' => ['nullable', 'string', Rule::in(array_keys(config('image_models')))],
+            'cover_aspect_ratio' => ['nullable', Rule::in(Article::COVER_ASPECT_RATIOS)],
         ]);
+        $aspectRatio = $validated['cover_aspect_ratio'] ?? $article->cover_aspect_ratio ?? '1:1';
 
         // پرامپت کاربر با AI بازنویسی می‌شود تا تصویر حتماً به عنوان مقاله مربوط باشد.
         app()->bind('current_ai_user', fn () => $request->user());
@@ -252,6 +345,7 @@ class ArticleController extends Controller
                 'image_status' => 'generating',
                 'image_prompt' => $prompt,
                 'image_error' => null,
+                'cover_aspect_ratio' => $aspectRatio,
             ]);
 
         if ($claimed === 0) {
@@ -267,6 +361,7 @@ class ArticleController extends Controller
                 $imageService, $request->user(), $modelId, $prompt, $userIsPro, $article, 'featured',
                 // همان نام سئو-فرندلی قبلی حفظ می‌شود؛ مقاله‌های قدیمی (img_...) از slug نام می‌گیرند.
                 ImageFileName::fromStoredPath($article->image_path) ?? ImageFileName::from($article->slug),
+                $aspectRatio,
             );
         } catch (Throwable $e) {
             report($e);
@@ -427,6 +522,7 @@ public function generate(
         'article_user_prompt' => ['nullable', 'string', 'max:2000'],
         'min_sections'        => ['nullable', 'integer', 'min:1', 'max:50'],
         'max_sections'        => ['nullable', 'integer', 'min:1', 'max:50'],
+        'cover_aspect_ratio'  => ['nullable', Rule::in(Article::COVER_ASPECT_RATIOS)],
     ]);
 
     if (
@@ -478,6 +574,11 @@ public function generate(
         $isProUser,
     );
 
+    // image_count = 0: کاربر «بدون تصویر» زده؛ مدل حفظ می‌شود تا بعداً تصویر شاخص را با prompt بسازد
+    if ($requestedImageCount === 0) {
+        $resolvedImageCount = 0;
+    }
+
     // ── سبک تصویر — تایپ‌شده با enum، ورودی نامعتبر بی‌صدا به دیفالت فال‌بک می‌کند
     $resolvedImageStyle = ImageStyle::resolve($request->input('image_style'));
 
@@ -499,6 +600,7 @@ public function generate(
         'image_count'        => $resolvedImageCount,
         'image_style'        => $resolvedImageStyle->value,
         'image_user_prompt'  => $imageUserPrompt,
+        'cover_aspect_ratio' => $validated['cover_aspect_ratio'] ?? '1:1',
         'article_user_prompt'=> $articleUserPrompt, // ← جدید
         'min_sections'       => $minSections,        // ← جدید
         'max_sections'       => $maxSections,         // ← جدید
@@ -621,6 +723,15 @@ protected function normalizeImageUserPrompt(?string $value): ?string
 
         if (! in_array($article->status, [Article::STATUS_FAILED, Article::STATUS_PAUSED_CREDIT], true)) {
             return response()->json(['message' => 'Only failed articles or ones paused for low credit can be retried.'], 402);
+        }
+
+        // مقاله که شکست خورد، اتوماسیون برای همان موضوع مقاله‌ی جایگزین ساخته؛ تلاش مجدد روی این یکی
+        // باعث انتشار دوباره‌ی همان موضوع می‌شود (zipland: یک موضوع سه بار منتشر شد)
+        if ($article->article_idea_id && Article::where('article_idea_id', $article->article_idea_id)
+            ->whereKeyNot($article->id)
+            ->where('status', '!=', Article::STATUS_FAILED)
+            ->exists()) {
+            return response()->json(['message' => 'برای همین موضوع مقاله‌ی دیگری ساخته شده؛ برای جلوگیری از مقاله‌ی تکراری، این مقاله دوباره تولید نمی‌شود.'], 409);
         }
 
         $article->update(['status' => Article::STATUS_PENDING, 'error_message' => null]);

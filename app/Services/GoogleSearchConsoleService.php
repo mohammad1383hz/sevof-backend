@@ -21,6 +21,12 @@ class GoogleSearchConsoleService
     private const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
     private const TOKEN_URL = 'https://oauth2.googleapis.com/token';
     private const API_BASE_URL = 'https://www.googleapis.com/webmasters/v3';
+
+    /** حداکثری که API در هر درخواست می‌دهد. */
+    private const ANALYTICS_PAGE_ROWS = 25000;
+
+    /** shortcut: سایت خیلی بزرگ بیش از این ردیف را نمی‌گیرد؛ اگر جدول کوچک ماند، بالاتر برود. */
+    private const ANALYTICS_MAX_ROWS = 100000;
     private const INSPECTION_URL = 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect';
 
     /** @param  string|null  $returnTo  صفحه‌ای که بعد از اتصال به آن برمی‌گردیم (فقط مقدارهای مجاز کنترلر) */
@@ -72,6 +78,12 @@ class GoogleSearchConsoleService
             throw new RuntimeException('Could not get a Google Search Console token.');
         }
 
+        // گوگل اجازه‌ها را تیک‌به‌تیک می‌پرسد؛ کاربری که تیک Search Console را نزند فقط ایمیل می‌دهد و بعداً خطای خام 403 می‌دید
+        $scope = (string) $response->json('scope', self::READONLY_SCOPE);
+        $scopeError = str_contains($scope, 'webmasters')
+            ? null
+            : 'در صفحه‌ی اجازه‌های گوگل، تیک «مشاهده‌ی داده‌های Search Console» زده نشد. دوباره «اتصال سرچ کنسول» را بزنید و در صفحه‌ی گوگل همه‌ی گزینه‌ها را تیک بزنید.';
+
         $existing = GoogleSearchConsoleConnection::where('user_id', $user->id)->first();
         $connection = GoogleSearchConsoleConnection::updateOrCreate(
             ['user_id' => $user->id],
@@ -80,11 +92,15 @@ class GoogleSearchConsoleService
                 'access_token' => $response->json('access_token'),
                 'refresh_token' => $response->json('refresh_token') ?: $existing?->refresh_token,
                 'expires_at' => now()->addSeconds((int) $response->json('expires_in', 3600)),
-                'scope' => $response->json('scope', self::READONLY_SCOPE),
-                'status' => 'connected',
-                'last_error' => null,
+                'scope' => $scope,
+                'status' => $scopeError ? 'failed' : 'connected',
+                'last_error' => $scopeError,
             ],
         );
+
+        if ($scopeError) {
+            throw new RuntimeException($scopeError);
+        }
 
         $returnTo = $payload['return_to'] ?? null;
 
@@ -198,7 +214,8 @@ class GoogleSearchConsoleService
 
                     return $base + [
                         'query' => Str::limit((string) $row['keys'][0], 1000, ''),
-                        'page' => $row['keys'][1] ?? null,
+                        // ستون ۲۰۴۸ کاراکتری است؛ آدرس فارسی encode‌شده‌ی خیلی بلند کل همگام‌سازی را خراب می‌کرد (fitex.ir). hash از آدرس کامل است
+                        'page' => isset($row['keys'][1]) ? Str::limit((string) $row['keys'][1], 2000, '') : null,
                         'page_hash' => PageUrl::hash($row['keys'][1] ?? null),
                         'clicks' => (int) ($row['clicks'] ?? 0),
                         'previous_clicks' => $previous ? (int) ($previous['clicks'] ?? 0) : null,
@@ -208,7 +225,8 @@ class GoogleSearchConsoleService
                         'previous_ctr' => $previous ? (float) ($previous['ctr'] ?? 0) : null,
                         'position' => isset($row['position']) ? (float) $row['position'] : null,
                         'previous_position' => $previous && isset($previous['position']) ? (float) $previous['position'] : null,
-                        'trend_percentage' => $previousImpressions ? (int) round((($impressions - $previousImpressions) / $previousImpressions) * 100) : null,
+                        // ستون smallint است؛ رشد از ۱ نمایش به چند صد نمایش (مثلاً ۳۹۹۰۰٪) کل همگام‌سازی را خراب می‌کرد
+                        'trend_percentage' => $previousImpressions ? min(32767, (int) round((($impressions - $previousImpressions) / $previousImpressions) * 100)) : null,
                     ];
                 });
 
@@ -250,6 +268,13 @@ class GoogleSearchConsoleService
                 ]);
             });
 
+            // تاریخچه‌ی روزانه جدا از بقیه: شکستش نباید داده‌ی ۲۸ روزه‌ی تازه را خراب کند
+            try {
+                $this->syncDaily($property, $token, $endpoint);
+            } catch (\Throwable $e) {
+                report($e);
+            }
+
             return count($currentRows);
         } catch (\Throwable $exception) {
             $property->update([
@@ -259,6 +284,40 @@ class GoogleSearchConsoleService
 
             throw $exception;
         }
+    }
+
+    /** گوگل داده‌ی سرچ کنسول را ۱۶ ماه نگه می‌دارد */
+    public const DAILY_HISTORY_DAYS = 480;
+
+    /**
+     * کلیک/نمایش روزانه‌ی کل سایت در search_console_daily: بار اول ۱۶ ماه گذشته، بعد فقط روزهای تازه
+     * (سه روز آخرِ ذخیره‌شده دوباره گرفته می‌شود چون گوگل داده‌ی روزهای اخیر را کامل می‌کند).
+     */
+    public function syncDaily(SiteSearchConsoleProperty $property, string $token, string $endpoint): int
+    {
+        $last = DB::table('search_console_daily')->where('site_id', $property->site_id)->max('date');
+        $start = $last ? Carbon::parse($last)->subDays(3) : now()->subDays(self::DAILY_HISTORY_DAYS);
+        $end = now()->subDays(3);
+
+        if ($start->gt($end)) {
+            return 0;
+        }
+
+        $rows = collect($this->queryAnalytics($token, $endpoint, $start->toDateString(), $end->toDateString(), ['date']))
+            ->filter(fn (array $r) => ! empty($r['keys'][0]))
+            ->map(fn (array $r) => [
+                'site_id' => $property->site_id,
+                'date' => $r['keys'][0],
+                'clicks' => (int) ($r['clicks'] ?? 0),
+                'impressions' => (int) ($r['impressions'] ?? 0),
+                'position' => isset($r['position']) ? round((float) $r['position'], 2) : null,
+            ]);
+
+        foreach ($rows->chunk(500) as $chunk) {
+            DB::table('search_console_daily')->upsert($chunk->values()->all(), ['site_id', 'date'], ['clicks', 'impressions', 'position']);
+        }
+
+        return $rows->count();
     }
 
     /** @param array<int, string> $dimensions خالی = جمع کل سایت (یک ردیف) */
@@ -271,12 +330,27 @@ class GoogleSearchConsoleService
             'dataState' => 'final',
         ];
 
-        if ($dimensions !== []) {
-            $body['dimensions'] = $dimensions;
-            $body['rowLimit'] = 5000;
+        if ($dimensions === []) {
+            return $this->analyticsPage($accessToken, $endpoint, $body);
         }
 
-        $response = Http::withToken($accessToken)->timeout(45)->post($endpoint, $body);
+        // سقف ۵۰۰۰ ردیف جستجوهای بیشتر صفحه‌های سایت بزرگ را دور می‌ریخت؛ صفحه‌به‌صفحه تا سقف معقول خوانده می‌شود
+        $body['dimensions'] = $dimensions;
+        $body['rowLimit'] = self::ANALYTICS_PAGE_ROWS;
+        $rows = [];
+
+        do {
+            $body['startRow'] = count($rows);
+            $page = $this->analyticsPage($accessToken, $endpoint, $body);
+            array_push($rows, ...$page);
+        } while (count($page) === self::ANALYTICS_PAGE_ROWS && count($rows) < self::ANALYTICS_MAX_ROWS);
+
+        return $rows;
+    }
+
+    protected function analyticsPage(string $accessToken, string $endpoint, array $body): array
+    {
+        $response = Http::withToken($accessToken)->timeout(60)->post($endpoint, $body);
 
         if (! $response->successful()) {
             throw new RuntimeException('Fetching Search Console data failed: '.Str::limit($response->body(), 500));

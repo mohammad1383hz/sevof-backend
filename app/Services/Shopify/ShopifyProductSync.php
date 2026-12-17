@@ -18,12 +18,15 @@ class ShopifyProductSync
 {
     private const PAGE_SIZE = 50;
 
-    /** @return array{0: int, 1: bool} [products synced, catalog fully read] */
-    public function sync(Site $site, ShopifyConnection $connection): array
+    /**
+     * @param  int  $limit  a bigger cap a paid user asked for (sites.products_limit)
+     * @return array{0: int, 1: bool} [products synced, catalog fully read]
+     */
+    public function sync(Site $site, ShopifyConnection $connection, int $limit = 0): array
     {
         $client = new ShopifyClient($connection);
         $storefront = $connection->storefrontUrl();
-        $max = (int) config('shopify.max_products', 250);
+        $max = max((int) config('shopify.max_products', 250), $limit);
 
         $count = 0;
         $after = null;
@@ -45,7 +48,47 @@ class ShopifyProductSync
         return [$count, $complete];
     }
 
-    private function upsertProduct(Site $site, array $node, string $storefront): void
+    /**
+     * Every active product of one collection (paid users: "add a whole category by its link").
+     * Rows are marked manual, so a later sync never prunes them.
+     *
+     * @return array{count: int, title: string}|null null when the store has no collection with this handle
+     */
+    public function importCollection(Site $site, ShopifyConnection $connection, string $handle, int $max): ?array
+    {
+        $client = new ShopifyClient($connection);
+        $storefront = $connection->storefrontUrl();
+        $count = 0;
+        $after = null;
+        $title = null;
+
+        do {
+            $collection = $client->collectionWithProducts($handle, min(self::PAGE_SIZE, $max - $count), $after);
+
+            if (! $collection) {
+                return $title === null ? null : ['count' => $count, 'title' => $title];
+            }
+
+            $title ??= (string) ($collection['title'] ?? $handle);
+            $page = (array) ($collection['products'] ?? []);
+
+            foreach ((array) ($page['nodes'] ?? []) as $node) {
+                if (strtoupper((string) ($node['status'] ?? 'ACTIVE')) !== 'ACTIVE') {
+                    continue;
+                }
+
+                $this->upsertProduct($site, $node, $storefront, manual: true);
+                $count++;
+            }
+
+            $hasNext = (bool) data_get($page, 'pageInfo.hasNextPage');
+            $after = data_get($page, 'pageInfo.endCursor');
+        } while ($hasNext && $count < $max);
+
+        return ['count' => $count, 'title' => $title];
+    }
+
+    private function upsertProduct(Site $site, array $node, string $storefront, bool $manual = false): void
     {
         $collections = (array) data_get($node, 'collections.nodes', []);
         $categoryIds = array_values(array_filter(array_map(fn ($c) => $this->upsertCollection($site, $c, $storefront), $collections)));
@@ -84,7 +127,7 @@ class ShopifyProductSync
                 'stock_status' => $outOfStock ? 'outofstock' : 'instock',
                 'category_id' => $categoryIds[0] ?? null,
                 'category_ids' => $categoryIds,
-                'is_manual' => false,
+                'is_manual' => $manual,
                 'raw_data' => [
                     'tags' => array_map(fn ($t) => ['name' => (string) $t], (array) ($node['tags'] ?? [])),
                     'images' => $images,

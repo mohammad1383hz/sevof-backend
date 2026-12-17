@@ -242,11 +242,11 @@ def run() -> None:
         unique = unique[: args.limit]
 
     if not unique:
+        # Google answered but had no suggestions: a valid empty result (exit 0), not a failure.
         if has_rich and console:
             console.print("[yellow]No keywords after filtering.[/]")
         else:
             print("No keywords after filtering.", file=sys.stderr)
-        sys.exit(1)
 
     meta: dict = {
         "version": __version__,

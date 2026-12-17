@@ -30,4 +30,9 @@ class Admin extends Authenticatable
     {
         return $this->role === 'super_admin';
     }
+
+    public function isSupport(): bool
+    {
+        return $this->role === 'support';
+    }
 }

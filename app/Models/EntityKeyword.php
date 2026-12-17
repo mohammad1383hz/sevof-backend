@@ -14,6 +14,8 @@ class EntityKeyword extends Model
     protected $casts = [
         'source_variants' => 'array',
         'total_relevance' => 'integer',
+        'is_manual' => 'boolean',
+        'used_at' => 'datetime',
     ];
 
     public function site(): BelongsTo

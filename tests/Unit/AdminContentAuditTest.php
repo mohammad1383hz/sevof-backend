@@ -88,7 +88,7 @@ class AdminContentAuditTest extends TestCase
         ]);
         DB::table('article_refreshes')->insert([
             'site_id' => 3, 'source' => 'wp_post', 'wordpress_article_id' => 1, 'status' => 'applied', 'reason' => 'manual', 'credit_used' => 3.5, 'created_at' => '2026-10-03',
-            'after' => json_encode(['sections' => [['id' => 0]], 'links' => [['n' => 1, 'anchor' => 'انتخاب خاک گلدان', 'url' => 'https://shop.ir/soil', 'title' => 'خاک گلدان', 'kind' => 'youtix', 'section' => 'مقدمه']]]),
+            'after' => json_encode(['sections' => [['id' => 0]], 'links' => [['n' => 1, 'anchor' => 'انتخاب خاک گلدان', 'url' => 'https://shop.ir/soil', 'title' => 'خاک گلدان', 'kind' => 'sevof', 'section' => 'مقدمه']]]),
         ]);
     }
 

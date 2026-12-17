@@ -30,6 +30,25 @@ class SiteLanguageDetectionTest extends TestCase
         $this->assertSame('en', (new SiteLanguageDetector)->detect([['title' => 'Handmade rugs', 'content' => $text]])['code']);
     }
 
+    public function test_persian_site_declaring_arabic_stays_persian(): void
+    {
+        $detector = new SiteLanguageDetector;
+
+        // متن کم (حالت رأی‌گیری): lang="ar" وردپرس + AI عربی نباید سایت را عربی کند
+        $this->assertNull($detector->detect([['title' => 'بایر ایرانیان', 'content' => 'سقف عرشه']], '', 'ar', 'ar')['code']);
+
+        // متن فارسی پر از کلمات مشترک با عربی و واژه‌های «ال»دار
+        $text = str_repeat('فقط ورق عرشه فولادی با الزامات الکترود و گل‌میخ؛ حتی کل پروژه حرفه ای اجرا می‌شود. ', 5);
+        $this->assertSame('fa', $detector->detect([['title' => 'سقف عرشه فولادی', 'content' => $text]], '', 'ar', 'ar')['code']);
+    }
+
+    public function test_real_arabic_site_stays_arabic(): void
+    {
+        $text = str_repeat('نحن شركة رائدة في مجال البناء التي تقدم خدمات الأسقف المعدنية على أعلى مستوى في المملكة. ', 5);
+
+        $this->assertSame('ar', (new SiteLanguageDetector)->detect([['title' => 'الأسقف المعدنية', 'content' => $text]], '', 'ar')['code']);
+    }
+
     public function test_crawler_drops_script_code_and_keeps_declared_language(): void
     {
         $html = '<html lang="fa-IR"><head><title>فروشگاه</title><script>var a = "</span>"; updateTimer(); countdownInterval = 1;</script>'
@@ -40,5 +59,18 @@ class SiteLanguageDetectionTest extends TestCase
 
         $this->assertSame('خرید کفش ورزشی اصل', $page['content']);
         $this->assertSame('fa-IR', $page['html_lang']);
+    }
+
+    public function test_crawler_skips_elementor_sections_hidden_on_every_device(): void
+    {
+        $html = '<html lang="fa-IR"><body><main><p>اجرای سقف عرشه فولادی</p>'
+            .'<div class="e-con elementor-hidden-desktop elementor-hidden-tablet elementor-hidden-mobile"><h2>زراعة الشعر</h2><p>نقدم كافة خدمات طب الأسنان</p></div>'
+            .'<div class="elementor-hidden-mobile"><p>فقط دسکتاپ</p></div></main></body></html>';
+
+        $page = (fn () => $this->extractPageData('https://site.test/', $html, 'site.test'))
+            ->call($this->app->make(SiteCrawlerService::class))['content'];
+
+        $this->assertSame('اجرای سقف عرشه فولادی فقط دسکتاپ', $page['content']);
+        $this->assertSame([], $page['headings']);
     }
 }

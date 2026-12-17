@@ -32,6 +32,15 @@ class SiteDomainLimitTest extends TestCase
             $t->timestamps();
             $t->softDeletes();
         });
+        // SiteResource (is_shopify) reads the site's connections and products
+        foreach (['shopify_connections', 'site_products'] as $table) {
+            Schema::create($table, function (Blueprint $t) {
+                $t->id();
+                $t->unsignedBigInteger('site_id');
+                $t->string('source')->nullable();
+                $t->timestamps();
+            });
+        }
         Bus::fake();
     }
 

@@ -16,6 +16,16 @@ class ShopifyClient
 {
     private const ARTICLE_FIELDS = 'id handle title isPublished publishedAt blog { id handle }';
 
+    /** Product fields ShopifyProductSync maps into site_products. */
+    private const PRODUCT_FIELDS = 'id legacyResourceId title handle descriptionHtml onlineStoreUrl vendor productType tags status
+        totalInventory tracksInventory updatedAt
+        seo { title description }
+        priceRangeV2 { minVariantPrice { amount currencyCode } }
+        compareAtPriceRange { maxVariantCompareAtPrice { amount } }
+        variants(first: 1) { nodes { sku } }
+        media(first: 10) { nodes { id alt ... on MediaImage { image { url } } } }
+        collections(first: 3) { nodes { id legacyResourceId title handle } }';
+
     public function __construct(private readonly ShopifyConnection $connection)
     {
     }
@@ -126,19 +136,32 @@ class ShopifyClient
     {
         return (array) $this->query('query($first: Int!, $after: String) {
             products(first: $first, after: $after, sortKey: UPDATED_AT, reverse: true, query: "status:active") {
-                nodes {
-                    id legacyResourceId title handle descriptionHtml onlineStoreUrl vendor productType tags
-                    totalInventory tracksInventory updatedAt
-                    seo { title description }
-                    priceRangeV2 { minVariantPrice { amount currencyCode } }
-                    compareAtPriceRange { maxVariantCompareAtPrice { amount } }
-                    variants(first: 1) { nodes { sku } }
-                    media(first: 10) { nodes { id alt ... on MediaImage { image { url } } } }
-                    collections(first: 3) { nodes { id legacyResourceId title handle } }
-                }
+                nodes { '.self::PRODUCT_FIELDS.' }
                 pageInfo { hasNextPage endCursor }
             }
         }', ['first' => $first, 'after' => $after])['products'];
+    }
+
+    /**
+     * A collection found by its handle, with one page of its products (newest first).
+     *
+     * @return array{id: string, title: string, handle: string, products: array{nodes: list<array>, pageInfo: array}}|null
+     */
+    public function collectionWithProducts(string $handle, int $first, ?string $after = null): ?array
+    {
+        $collection = $this->query('query($q: String!, $first: Int!, $after: String) {
+            collections(first: 1, query: $q) {
+                nodes {
+                    id title handle
+                    products(first: $first, after: $after, sortKey: CREATED, reverse: true) {
+                        nodes { '.self::PRODUCT_FIELDS.' }
+                        pageInfo { hasNextPage endCursor }
+                    }
+                }
+            }
+        }', ['q' => 'handle:'.json_encode($handle), 'first' => $first, 'after' => $after])['collections']['nodes'][0] ?? null;
+
+        return $collection && ($collection['handle'] ?? null) === $handle ? (array) $collection : null;
     }
 
     public function getProduct(string $id): array

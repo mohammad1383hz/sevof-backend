@@ -40,4 +40,18 @@ class SyncPastPostsJob implements ShouldQueue
             self::dispatch($this->siteId, $next)->delay(now()->addSeconds(5));
         }
     }
+
+    /** Job کشته‌شده (timeout/ری‌استارت worker) به catch سرویس نمی‌رسد؛ بدون این، صفحه برای همیشه «در حال خواندن» می‌ماند. */
+    public function failed(?\Throwable $e): void
+    {
+        $site = Site::find($this->siteId);
+        $connection = $site ? app(PastPostsService::class)->connection($site) : null;
+
+        if ($connection && in_array($connection->past_posts_sync_status, ['queued', 'syncing'], true)) {
+            $connection->update([
+                'past_posts_sync_status' => 'failed',
+                'past_posts_sync_error' => \Illuminate\Support\Str::limit($e?->getMessage() ?: 'خواندن مقاله‌ها نیمه‌کاره ماند.', 1000),
+            ]);
+        }
+    }
 }

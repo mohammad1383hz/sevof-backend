@@ -111,12 +111,20 @@ if (! $subscriptionService->hasAvailableCredit($request->user())) {
         ->all();
 
     // ===== مسیر ۲: کل مقاله انتخاب شده — Planner + Executor =====
-    if ($data['target_type'] === 'general') {
+    // درخواست عکس روی یک بخش انتخاب‌شده هم به Planner می‌رود (مسیر بخش فقط متن را عوض می‌کند)
+    $wantsImage = $data['target_type'] === 'section' && $targetKey
+        && preg_match('/عکس|تصویر|ایمیج|image|photo|picture/iu', $data['message']);
+
+    if ($data['target_type'] === 'general' || $wantsImage) {
 
         set_time_limit(300);
 
+        $plannerMessage = $wantsImage
+            ? "(درباره‌ی بخش section_id={$targetKey}) ".$data['message']
+            : $data['message'];
+
         try {
-            $plan = $planner->plan($article, $history, $data['message']);
+            $plan = $planner->plan($article, $history, $plannerMessage);
             $execResults = $executor->execute($article, $plan['actions'], $resolvedModel);
         } catch (Throwable $e) {
             report($e);
@@ -127,6 +135,18 @@ if (! $subscriptionService->hasAvailableCredit($request->user())) {
         }
 
         $applied = collect($execResults)->contains('ok', true);
+
+        if ($applied) {
+        }
+
+        // اگر ساخت تصویر نشد، علتش (مثلاً نبود اشتراک یا کریدیت) به پاسخ اضافه می‌شود
+        $imageErrors = collect($execResults)
+            ->filter(fn ($r) => in_array($r['type'] ?? null, ['EDIT_FEATURED_IMAGE', 'EDIT_GALLERY_IMAGE', 'ADD_IMAGE'], true) && ! ($r['ok'] ?? false))
+            ->pluck('error')->filter()->unique();
+
+        if ($imageErrors->isNotEmpty()) {
+            $plan['reply'] = 'تصویر ساخته نشد: '.$imageErrors->implode(' ');
+        }
 
         $assistantMessage = $article->chatMessages()->create([
             'role' => 'assistant',
@@ -142,7 +162,8 @@ if (! $subscriptionService->hasAvailableCredit($request->user())) {
             'assistant_message' => $assistantMessage,
             'applied' => $applied,
             'actions' => $execResults,
-            'article' => $article->fresh(['sections']),
+            // همان شکل دکمه‌ی «ویرایش تصویر»، تا تصویر تازه‌ی ساخته‌شده از چت بدون رفرش دیده شود
+            'article' => app(ArticleController::class)->transformArticleForResponse($article->fresh()),
         ], 201);
     }
 

@@ -42,6 +42,20 @@ class SubscriptionController extends Controller
         return response()->json(['usage' => $history]);
     }
 
+    /** The user's successful purchases, for the billing section of the profile and printable receipts (amount in cents). */
+    public function payments(Request $request): JsonResponse
+    {
+        return response()->json([
+            'payments' => Payment::where('user_id', $request->user()->id)
+                ->where('status', 'success')
+                ->with('plan:id,name')
+                ->latest('id')
+                ->get(['id', 'plan_id', 'period_months', 'amount', 'ref_id', 'created_at', 'updated_at'])
+                ->each(fn (Payment $p) => $p->setAttribute('gateway', 'stripe')),
+            'currency' => strtoupper((string) config('services.stripe.currency', 'usd')),
+        ]);
+    }
+
     /**
      * Step 1: the user picks a plan, a period and optionally a discount code.
      * Free (or 100%-discounted) plans activate immediately; paid ones create a pending
@@ -50,7 +64,7 @@ class SubscriptionController extends Controller
      *  - active paid plan → new plan is queued
      *  - active free plan → free is cancelled, new plan starts now
      *  - nothing active    → new plan starts now
-     * A user may hold at most one queued plan.
+     * Any number of plans may be queued; they start in purchase order (FIFO).
      */
     public function subscribe(
         Request $request,
@@ -69,20 +83,16 @@ class SubscriptionController extends Controller
         // Purchase length (1/3/6 months); the free plan is always monthly.
         $periodMonths = $subscriptionService->normalizePeriod($plan, (int) ($data['period_months'] ?? 1));
 
-        if ($subscriptionService->hasQueuedSubscription($user)) {
-            return response()->json([
-                'message' => 'You already have a next plan queued; it starts automatically when your current plan ends. You can buy another plan after that.',
-            ], 422);
-        }
-
-        $finalPrice = $plan->priceFor($periodMonths);
+        $finalPrice = $plan->priceFor($periodMonths); // whole period, after that period's discount (cents)
         $discount = null;
 
         if (! empty($data['discount_code'])) {
-            $discount = $discountService->findUsableDiscountByCode($data['discount_code'], $user);
+            $discount = $discountService->findUsableDiscountByCode($data['discount_code'], $user, $periodMonths);
 
             if (! $discount) {
-                return response()->json(['message' => 'This discount code is invalid or has expired.'], 422);
+                return response()->json([
+                    'message' => 'This discount code is invalid, expired, or not valid for this plan and period.',
+                ], 422);
             }
 
             $priceWithCode = $discountService->priceWithDiscount($plan, $discount, $periodMonths);

@@ -28,7 +28,7 @@ class DiagnoseSiteProducts extends Command
         $wp = $this->probe('wp-json root', $root.'/wp-json/', ['_fields' => 'name']);
         $s1 = $this->probe('store per_page=1', $root.'/wp-json/wc/store/v1/products', ['per_page' => 1]);
         $s100 = $this->probe('store per_page=100 (sync)', $root.'/wp-json/wc/store/v1/products', [
-            'stock_status' => ['instock'], 'orderby' => 'date', 'order' => 'desc', 'per_page' => 100, 'page' => 1,
+            'stock_status' => ['instock', 'onbackorder'], 'orderby' => 'date', 'order' => 'desc', 'per_page' => 100, 'page' => 1,
         ]);
         $rr = $this->probe('rest_route per_page=1', $root.'/', ['rest_route' => '/wc/store/v1/products', 'per_page' => 1]);
 

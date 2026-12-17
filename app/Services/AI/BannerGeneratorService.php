@@ -5,6 +5,7 @@ namespace App\Services\AI;
 
 use App\Models\Article;
 use App\Models\Banner;
+use App\Models\Site;
 use App\Support\ContentLanguage;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -52,8 +53,12 @@ class BannerGeneratorService
 
     public function generateForArticle(Article $article): Banner
     {
-        $site = $article->site;
+        return $this->generateForSite($article->site, ['article_id' => $article->id]);
+    }
 
+    /** بنر برای کل سایت است (عنوان مقاله در پرامپت نیست)؛ پس برای پست قدیمی سایت هم ساخته می‌شود. */
+    public function generateForSite(Site $site, array $logContext = []): Banner
+    {
         $banner = new Banner();
         $banner->site_id = $site->id;
         $banner->site_name = $site->name;
@@ -72,7 +77,7 @@ class BannerGeneratorService
             $banner->logo_url = $logoUrl;
 
             Log::info('ai.banner_generator.generate.start', [
-                'article_id' => $article->id,
+                ...$logContext,
                 'banner_id' => $banner->id,
                 'has_logo' => (bool) $logoUrl,
                 'brand_colors' => $brandColors,
@@ -102,7 +107,7 @@ class BannerGeneratorService
             $banner->save();
 
             Log::info('ai.banner_generator.generate.done', [
-                'article_id' => $article->id,
+                ...$logContext,
                 'banner_id' => $banner->id,
                 'html_length' => mb_strlen($banner->html),
                 'style' => $style['name'],
@@ -113,7 +118,7 @@ class BannerGeneratorService
             return $banner;
         } catch (Throwable $e) {
             Log::error('ai.banner_generator.generate.failed', [
-                'article_id' => $article->id,
+                ...$logContext,
                 'banner_id' => $banner->id,
                 'error' => $e->getMessage(),
             ]);
@@ -658,7 +663,7 @@ class BannerGeneratorService
 
         if ($logoUrl) {
             $logo = '<div style="flex:0 0 auto;'.$logoBox.'border-radius:12px;background:'.$t['logoBg'].';overflow:hidden;display:flex;align-items:center;justify-content:center;">'
-                .'<img src="'.$e($logoUrl).'" alt="'.($rtl ? 'لوگو' : 'logo').'" style="max-width:86%;max-height:86%;object-fit:contain;display:block;">'
+                .'<img src="'.$e($logoUrl).'" alt="'.$e($siteName).'" style="max-width:86%;max-height:86%;object-fit:contain;display:block;">'
                 .'</div>';
         } else {
             $initial = mb_strtoupper(mb_substr($siteName, 0, 1));

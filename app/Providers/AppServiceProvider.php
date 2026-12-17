@@ -20,6 +20,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-       
+        // پیش‌فرض ۱ میلیون: preg_replace روی صفحه‌ی ۲.۳ مگابایتی (zirforosh.com) null برمی‌گرداند و کل صفحه «خالی» خوانده می‌شد
+        ini_set('pcre.backtrack_limit', '10000000');
     }
 }

@@ -220,9 +220,10 @@ class SiteLogoResolver
             $hash = substr(md5($bytes), 0, 8);
             $path = "banners/logos/site_{$site->id}_{$hash}.{$extension}";
 
+            // Old logo files are never deleted: banners already published on
+            // sites may still point to them (deleting them broke those images).
             if (! Storage::disk('public')->exists($path)) {
                 Storage::disk('public')->put($path, $bytes);
-                $this->cleanupOldLogos($site->id, $path);
             }
 
             $palette = $this->colorExtractor->extract($bytes, $contentType);
@@ -254,16 +255,87 @@ class SiteLogoResolver
         }
     }
 
-    protected function cleanupOldLogos(int $siteId, string $keepPath): void
+    /**
+     * فایلِ لوگوی بنر به‌صورتِ WebPِ کوچک (حداکثر ۱۲۸px، چون کادرِ لوگو ۵۶px است)
+     * تا مقصد (وردپرس/میکسین) خودِ فایل را آپلود کند، نه لینکِ سرورِ ما.
+     * اگر فایلِ همان URL دیگر روی دیسک نبود، جدیدترین لوگوی همین سایت استفاده می‌شود.
+     *
+     * @return array{contents: string, filename: string}|null
+     */
+    public function bannerLogoWebp(?string $logoUrl, int $siteId): ?array
     {
-        $disk = Storage::disk('public');
-        $files = $disk->files('banners/logos');
+        if (! $logoUrl) {
+            return null;
+        }
 
-        foreach ($files as $file) {
-            if ($file !== $keepPath && Str::startsWith(basename($file), "site_{$siteId}_")) {
-                $disk->delete($file);
+        $disk = Storage::disk('public');
+        $path = 'banners/logos/'.basename((string) parse_url($logoUrl, PHP_URL_PATH));
+
+        if (! $disk->exists($path)) {
+            $path = collect($disk->files('banners/logos'))
+                ->filter(fn ($file) => Str::startsWith(basename($file), "site_{$siteId}_"))
+                ->sortByDesc(fn ($file) => $disk->lastModified($file))
+                ->first();
+        }
+
+        if (! $path) {
+            return null;
+        }
+
+        $webp = $this->toSmallWebp($disk->get($path));
+
+        return $webp === null ? null : [
+            'contents' => $webp,
+            'filename' => 'logo-site-'.$siteId.'.webp',
+        ];
+    }
+
+    protected function toSmallWebp(string $bytes, int $max = 128): ?string
+    {
+        if (function_exists('imagecreatefromstring') && function_exists('imagewebp')) {
+            $source = @imagecreatefromstring($bytes);
+
+            if ($source !== false) {
+                $width = imagesx($source);
+                $height = imagesy($source);
+                $scale = min(1, $max / max($width, $height, 1));
+                $canvas = imagecreatetruecolor(max(1, (int) round($width * $scale)), max(1, (int) round($height * $scale)));
+                imagealphablending($canvas, false);
+                imagesavealpha($canvas, true);
+                imagecopyresampled($canvas, $source, 0, 0, 0, 0, imagesx($canvas), imagesy($canvas), $width, $height);
+                ob_start();
+                imagewebp($canvas, null, 85);
+                $webp = (string) ob_get_clean();
+                imagedestroy($canvas);
+                imagedestroy($source);
+
+                if ($webp !== '') {
+                    return $webp;
+                }
             }
         }
+
+        // ICO/SVG: GD نمی‌خواند، Imagick (اگر نصب باشد) می‌خواند.
+        if (class_exists('Imagick')) {
+            try {
+                $image = new \Imagick();
+                $image->setBackgroundColor(new \ImagickPixel('transparent'));
+                $image->readImageBlob($bytes);
+                $image->setIteratorIndex(0);
+                $image->thumbnailImage($max, $max, true, false);
+                $image->stripImage();
+                $image->setImageFormat('webp');
+                $image->setImageCompressionQuality(85);
+                $webp = (string) $image->getImageBlob();
+                $image->clear();
+
+                return $webp !== '' ? $webp : null;
+            } catch (Throwable $e) {
+                Log::warning('ai.site_logo_resolver.webp_failed', ['error' => $e->getMessage()]);
+            }
+        }
+
+        return null;
     }
 
     protected function normalizeDomain(string $domain): string

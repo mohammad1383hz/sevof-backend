@@ -31,6 +31,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'horizon.session' => \App\Http\Middleware\HorizonSessionAuth::class,
             'admin.web' => AdminWebAuth::class,
             'is_admin' => \App\Http\Middleware\EnsureUserIsAdmin::class,
+            // سهمیه‌ی هر مسیر و هر سایت جدا باشد (کلید پیش‌فرض لاراول فقط کاربر است)
+            'throttle' => \App\Http\Middleware\ThrottlePerRoute::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
@@ -44,5 +46,15 @@ return Application::configure(basePath: dirname(__DIR__))
                 'line' => $e->getLine(),
             ]);
         })->stop();
+
+        // پیام پیش‌فرض «Too Many Attempts.» انگلیسی است و نمی‌گوید چقدر صبر کند
+        $exceptions->render(function (\Illuminate\Http\Exceptions\ThrottleRequestsException $e, \Illuminate\Http\Request $request) {
+            if (! $request->expectsJson() && ! $request->is('api/*')) {
+                return null;
+            }
+            $minutes = max(1, (int) ceil(((int) ($e->getHeaders()['Retry-After'] ?? 60)) / 60));
+
+            return response()->json(['code' => 'too_many_attempts', 'message' => 'تعداد درخواست‌ها از حد مجاز گذشت. لطفاً '.$minutes.' دقیقه‌ی دیگر دوباره امتحان کنید.'], 429, $e->getHeaders());
+        });
     })
     ->create();

@@ -4,6 +4,7 @@ namespace App\Services\AI;
 
 use App\Models\Site;
 use App\Services\AI\Concerns\UsesGapgptApiKey;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -157,6 +158,16 @@ class EntitySelectionService
      * این متد هیچ AI صدا نمی‌زنه؛ فقط از تاریخچه‌ی جدول article_ideas می‌خونه،
      * پس صدا زدنش هزینه‌ی محسوسی نداره.
      */
+    public static function exhaustedKey(Site $site, array $entity): string
+    {
+        return "autopilot:entity-exhausted:{$site->id}:{$entity['scope']}|{$entity['name']}";
+    }
+
+    public static function markExhausted(Site $site, array $entity): void
+    {
+        Cache::put(self::exhaustedKey($site, $entity), true, now()->addDays(14));
+    }
+
     public function pickAutomationEntity(Site $site): array
     {
         $entities = $this->entitiesForSite($site);
@@ -164,6 +175,10 @@ class EntitySelectionService
         if ($entities === []) {
             throw new RuntimeException('No valid entities are recorded for this site.');
         }
+
+        // Entityای که اخیراً موضوع تازه نداشت کنار می‌رود تا هر دور کردیت کاربر روی همان شکست هدر نرود
+        $fresh = array_values(array_filter($entities, fn ($e) => ! Cache::has(self::exhaustedKey($site, $e))));
+        $entities = $fresh ?: $entities;
 
         $lastGenerated = DB::table('article_ideas')
             ->where('website_id', $site->id)

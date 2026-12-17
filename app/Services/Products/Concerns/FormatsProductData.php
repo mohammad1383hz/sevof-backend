@@ -92,8 +92,13 @@ trait FormatsProductData
      * برچسب ترتیب قیمتی بدون عدد رتبه (تا «رتبه ۱ از ۵» هرگز وارد متن مقاله نشود).
      * $index از صفر و بر اساس ترتیب ارزان به گران است.
      */
-    protected function priceOrderLabel(int $index, int $total): string
+    protected function priceOrderLabel(int $index, int $total, ?SiteProduct $p = null): string
     {
+        // فروشگاه حضوری بدون قیمت (mookanan.com): ترتیب صفرها ترتیب قیمت نیست و مدل «ارزان‌ترین» را از خودش می‌ساخت
+        if ($p !== null && $this->price($p) <= 0) {
+            return 'price not listed on the site (on inquiry): say nothing about its price level';
+        }
+
         return match (true) {
             $total < 2 => 'only product',
             $index === 0 => 'cheapest of the group',
@@ -113,7 +118,7 @@ trait FormatsProductData
 
         $mine = $this->price($p);
         $unit = $this->unitFor($p);
-        $lines = ['PRICE POSITION (computed; express it in plain words, never as a number or rank): '.$this->priceOrderLabel($idx, $ranked->count())];
+        $lines = ['PRICE POSITION (computed; express it in plain words, never as a number or rank): '.$this->priceOrderLabel($idx, $ranked->count(), $p)];
 
         $cheaper = $idx > 0 ? $ranked[$idx - 1] : null;
         $pricier = $ranked[$idx + 1] ?? null;
@@ -164,11 +169,12 @@ trait FormatsProductData
 
         foreach ((array) ($this->jsonField($p, 'raw_data')['attributes'] ?? []) as $k => $v) {
             [$name, $val] = is_array($v)
-                ? [$v['name'] ?? $v['key'] ?? null, $v['options'] ?? $v['value'] ?? null]
+                // Store API: مقدار ویژگی سراسری (pa_*) فقط در terms[].name است
+                ? [$v['name'] ?? $v['key'] ?? null, $v['options'] ?? $v['value'] ?? $v['terms'] ?? null]
                 : [is_string($k) ? $k : null, $v];
 
             if (is_array($val)) {
-                $val = implode('، ', array_filter(array_map(fn ($x) => is_scalar($x) ? (string) $x : '', $val)));
+                $val = implode('، ', array_filter(array_map(fn ($x) => is_scalar($x) ? (string) $x : (is_array($x) && is_scalar($x['name'] ?? null) ? (string) $x['name'] : ''), $val)));
             }
 
             if (! is_string($name) || ! is_scalar($val) || trim((string) $val) === '') {

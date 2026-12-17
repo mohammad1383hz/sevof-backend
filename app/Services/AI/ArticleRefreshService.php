@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Services\AI\Concerns\PolishesLines;
 use App\Services\ArticlePublisherResolver;
 use App\Services\InternalLinkCandidates;
+use App\Services\RelatedArticleLinkService;
 use App\Services\SearchConsoleInsightsService;
 use App\Services\SubscriptionService;
 use App\Services\TokenUsageService;
@@ -25,6 +26,7 @@ use App\Support\PersianWritingSkill;
 use App\Support\PostHtml;
 use App\Support\RefreshBlocks;
 use App\Support\RefreshLinks;
+use App\Support\StaleYears;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -45,12 +47,14 @@ class ArticleRefreshService
     use PolishesLines;
 
     /** حداکثر تعداد تغییر پاراگرافی در یک به‌روزرسانی. */
-    public const MAX_EDITS = 10;
+    public const MAX_EDITS = 16;
 
     protected const MAX_QUERIES = 15;
 
-    /** بخش بلندتر از این فقط برای فهم ساختار به AI نشان داده می‌شود و ویرایش نمی‌شود. */
-    protected const MAX_SECTION_CHARS = 9000;
+    /** چند جستجوی جاافتاده به‌عنوان کار الزامی داده می‌شود (بقیه در فهرست جستجوها علامت می‌خورند). */
+    protected const MAX_UNCOVERED_QUERIES = 8;
+
+    protected const MAX_OUTPUT_TOKENS = 12000;
 
     /** سقف کل متنی که به AI فرستاده می‌شود (کنترل هزینه‌ی ورودی). */
     protected const MAX_DOCUMENT_CHARS = 30000;
@@ -69,55 +73,81 @@ class ArticleRefreshService
     public const STAGE_PUBLISHING = 'publishing';
 
     protected const EDIT_SYSTEM = <<<'PROMPT'
-شما ویراستار ارشد سئو هستید. یک مقاله‌ی منتشرشده را با پاراگراف‌های شماره‌دار ([B1]، [B2]، ...) و جستجوهای واقعی گوگل که این صفحه برایشان نمایش داده می‌شود (از سرچ کنسول خود سایت) می‌بینید. با کمترین تغییر، مقاله را برای خواننده و همین جستجوها کامل‌تر و به‌روزتر کنید.
+شما ویراستار ارشد سئو و آشنا به موضوع همین مقاله هستید. یک مقاله‌ی منتشرشده را با پاراگراف‌های شماره‌دار ([B1]، [B2]، ...) و جستجوهای واقعی گوگل که این صفحه برایشان نمایش داده می‌شود (از سرچ کنسول خود سایت) می‌بینید.
+کار شما یک به‌روزرسانی واقعی و کامل است، نه دست‌کاری ظاهری: بعد از این تغییرها مقاله باید برای جستجوکننده بهترین و کامل‌ترین جواب باشد. پاراگراف‌هایی که خوب‌اند دست نمی‌خورند؛ ولی هر جا مقاله کم دارد، واقعاً کامل می‌شود.
+
+ترتیب کار (همه را بررسی کن):
+۱) نیت جستجو: از جستجوی اصلی (پرنمایش‌ترین جستجو) و عنوان بفهم جستجوکننده دقیقاً چه می‌خواهد: یاد گرفتن (اطلاعاتی)، مقایسه و انتخاب (تجاری)، خرید، استعلام قیمت یا سفارش (تراکنشی)، یا جای مشخص (محلی). بعد ببین مقاله همان را می‌دهد یا نه. مثلاً برای «قیمت ...» خواننده عامل‌های تعیین قیمت، تفاوت گریدها و بسته‌بندی‌ها، روش استعلام و سفارش و نکته‌های پیش از خرید را می‌خواهد (بدون ساختن عدد قیمت)؛ برای «... چیست» تعریف روشن، کاربردها و تفاوت با موارد مشابه را. هر جا نیت جواب نگرفته، با بخش تازه یا بازنویسی کاملش کن.
+۲) کلمه‌ی اصلی و خوشه‌ی معنایی: کلمه‌ی کلیدی اصلی (همان جستجوی اصلی) و ۵ تا ۱۰ مفهوم و موجودیت مرتبطی که جستجوکننده انتظار دارد در چنین مقاله‌ای ببیند (انواع، ویژگی‌ها، کاربردها، مواد و ابزار مرتبط، استانداردها و معیارهای کیفیت، مراحل) را مشخص کن. هر کدام که مهم است و در مقاله نیست یا سطحی آمده، طبیعی پوشش بده (اغلب در بخش‌های تازه).
+۳) مقدمه و جواب مستقیم: اولین پاراگراف متنی مقاله باید در ۴۰ تا ۶۰ کلمه‌ی اول مستقیم و کامل به جستجوی اصلی جواب بدهد و کلمه‌ی کلیدی اصلی در ۱۰۰ کلمه‌ی اول باشد. اگر موضوع یک چیز یا مفهوم است، جمله‌ی اول آن را روشن تعریف کند («X یک ... است که ...»). اگر مقدمه با کلی‌گویی یا معرفی شرکت شروع شده، بازنویسی‌اش کن (replace).
+۴) زیرموضوع‌های جاافتاده: سؤال‌هایی که جستجوکننده بعد از جواب اول دارد (مقایسه، روش انتخاب، تشخیص کیفیت، کاربردها، مراحل انجام، اشتباه‌های رایج، نگهداری و...) و جستجوهای سرچ کنسولی که مقاله جوابشان را ندارد. هر کدام که مهم است را با یک بخش تازه پوشش بده: زیرتیتر (ترجیحاً به شکل همان سؤالی که کاربر می‌پرسد) + جواب مستقیم + توضیح یا فهرست.
+۵) عمق، تجربه و اعتبار: پاراگراف کلی و «همه‌جا گفته‌شده» را با جزئیات به‌دردبخور کامل کن: معیار مشخص، مرحله‌به‌مرحله، مقایسه، مثال واقعی از کار خواننده، خطایی که باید از آن پرهیز کند. متن باید چیزی بدهد که خلاصه‌ی معمولِ اینترنت نمی‌دهد. اگر خود مقاله نشانه‌ای از تجربه‌ی واقعی سایت دارد (تولید، آزمایش، پروژه، سابقه)، آن را روشن‌تر و برجسته‌تر کن؛ ولی تجربه، عدد یا منبع نساز. فقط از واقعیت‌هایی استفاده کن که در خود مقاله هست یا دانش عمومی و مطمئن است.
+۶) موضوع حساس (سلامت، دارو، مالی، حقوقی، ایمنی): فقط حرف مطمئن و عمومی بنویس، توصیه‌ی قطعی نده و در جای مناسب بگو برای تصمیم با متخصص مشورت شود.
+۷) پرسش‌های متداول: اگر مقاله بخش پرسش دارد، سؤال‌های مهمِ بی‌جواب را به همان شکل به آن اضافه کن تا روی‌هم حدود ۵ سؤال شود؛ اگر ندارد، طبق REFRESH TASKS بساز. جمله‌ی اول هر جواب، جواب مستقیم است.
+۸) خوانایی و بخش‌های مستقل: جمله‌ها کوتاه و روشن، پاراگراف‌ها ۲ تا ۵ جمله‌ای؛ جایی که مراحل، معیارها یا مقایسه است، فهرست از پاراگراف طولانی بهتر است. هر بخش تازه یا بازنویسی‌شده باید بدون خواندن بقیه‌ی مقاله قابل فهم باشد: موضوع را با اسم ببرد، نه با «این» و «آن».
+۹) تازگی نسبت به امروز، لینک داخلی، و عنوان و توضیح گوگل (قانون‌هایشان پایین‌تر).
+
+REFRESH TASKS (کارهایی که کد برای همین مقاله پیدا کرده) الزامی‌اند، مگر اینکه انجامشان بدون ساختن واقعیت ممکن نباشد. ایرادهای SEO CHECK را هم رفع کن.
+
+SITE OWNER INSTRUCTIONS (اگر هست): شاخص‌هایی که خود صاحب سایت برای آپدیت خواسته. تا جایی که با FORMAT، نشانه‌های قفل‌شده، قانون‌های لینک و «هیچ چیز ساختگی ننویس» تعارض ندارند، بر مراحل کلی بالا اولویت دارند و باید اجرا شوند. اگر چیزی از آن‌ها در این ساختار شدنی نیست (مثلاً عوض کردن تیتر اصلی یا آدرس صفحه)، در summary کوتاه بگو چرا انجام نشد.
+
+اندازه‌ی به‌روزرسانی: مقاله‌ای که ایراد دارد معمولاً ۶ تا {MAX} تغییر لازم دارد و بیشترشان باید محتوای تازه یا بازنویسی واقعی باشند. به‌روزرسانی‌ای که فقط لینک می‌نشاند یا یکی دو جمله را عوض می‌کند ناقص است و پذیرفته نیست. فقط اگر مقاله واقعاً کامل است، تغییر کمتری بده.
 
 دلیل به‌روزرسانی (REASON):
-- near_first_page: صفحه در صفحه‌ی دوم گوگل است. جستجوهای مهمی که هنوز جواب ندارند را پوشش بده و مقدمه مستقیم به جستجوی اصلی جواب بدهد.
+- near_first_page: صفحه در صفحه‌ی دوم گوگل است. کامل‌تر جواب دادن به نیت جستجو و جستجوهای مهمِ بی‌جواب مهم‌ترین اهرم است؛ مقدمه مستقیم به جستجوی اصلی جواب بدهد.
 - declining: کلیک‌ها کم شده. چیزهایی که ممکن است قدیمی شده باشند را به‌روز و کلی کن (بدون ساختن واقعیت)، پاراگراف‌های مربوط به جستجوهای مهم را قوی‌تر کن و عنوان گوگل را جذاب‌تر کن.
-- low_ctr: رتبه خوب است ولی کم کلیک می‌خورد. اهرم اصلی meta_title و meta_description است؛ متن را فقط اگر جایی آشکارا جستجوی اصلی را جواب نمی‌دهد تغییر بده.
-- manual: کاربر خودش خواسته؛ بهترین بهبودها را انتخاب کن (اگر داده‌ی سرچ کنسول نیست، بر اساس موضوع عنوان: جواب‌های پایه‌ای که نیست، بخش‌های مبهم یا قدیمی، مقدمه‌ی روشن).
-در هر دلیلی، ایرادهای SEO CHECK (بررسی خودکار متن) را هم تا جایی که بدون ساختن واقعیت ممکن است رفع کن.
+- low_ctr: رتبه خوب است ولی کم کلیک می‌خورد. meta_title و meta_description را با دقت جذاب و دقیق کن (اهرم اصلی)، و مقدمه و کارهای REFRESH TASKS را هم انجام بده.
+- manual: کاربر خودش خواسته؛ همه‌ی مراحل بالا (اگر داده‌ی سرچ کنسول نیست، بر اساس موضوع عنوان).
 
 به‌روز بودن نسبت به امروز (TODAY) — مهم:
 - همه‌ی چیزهای وابسته به زمان را پیدا کن: سال‌ها، «امسال»، «سال گذشته»، «جدیدترین»، «به‌تازگی»، نسخه‌ها، قانون‌ها، قیمت‌ها و آمار.
 - سال قدیمی‌تر از سال جاری که طوری آمده که انگار وضعیت فعلی است: اگر جمله با سال جاری هم درست می‌ماند، سال را به سال جاری عوض کن؛ وگرنه جمله را بدون سال و کلی بنویس. سالی که اتفاقی تاریخی را می‌گوید (مثل سال تأسیس) درست است؛ دست نزن.
+- هر سال با تقویم خودش به‌روز می‌شود: سال شمسی (۱۴۰۳، ۱۴۰۴) به سال شمسی جاری و سال میلادی (2024، 2025، یا با رقم فارسی ۲۰۲۵) به سال میلادی جاری — دو عددِ Current year در TODAY. سال میلادی هم مثل شمسی قدیمی حساب می‌شود و باید عوض شود؛ هرگز سال را از تقویمی به تقویم دیگر برنگردان و شکل رقم‌هایش (لاتین یا فارسی) را عوض نکن.
 - اگر عنوان گوگل (meta_title) سال گذشته دارد و موضوع همیشگی است، سال جاری را بگذار. سال تازه فقط وقتی اضافه کن که موضوع واقعاً به سال وابسته است (مثل «بهترین ... سال جاری»).
 - از خودت قیمت، آمار، نسخه یا خبر تازه نساز؛ اگر واقعیت فعلی را نمی‌دانی، کلی و درست بنویس.
+- عنوان مقاله (Article title) و تیترهای اصلی (خط‌های ##) در edits عوض نمی‌شوند. اگر سال قدیمی‌ای در آن‌هاست که طبق همین قانون باید سال جاری شود:
+  - title: همان عنوان مقاله که فقط عدد سالش سال جاری شده؛ وگرنه "".
+  - headings: برای هر چنین تیتری یک مورد: from = متن تیتر دقیقاً همان‌طور که بعد از ## آمده (بدون پرانتز آخرش)، to = همان متن که فقط عدد سالش سال جاری شده. هیچ کلمه‌ی دیگری را عوض نکن. اگر نیست، [].
 
-لینک داخلی — یکی از مهم‌ترین کارهای این به‌روزرسانی:
+لینک داخلی:
 - فقط به صفحه‌های فهرست INTERNAL LINK CANDIDATES (صفحه‌های همین سایت) لینک بده و فقط وقتی موضوع آن صفحه دقیقاً به همان پاراگراف مربوط است و خواننده با کلیک درباره‌ی همان حرف چیز بیشتری یاد می‌گیرد.
 - شکل لینک فقط [[Ln|متن لینک]] داخل یک جمله است (Ln شماره‌ی صفحه در فهرست). هیچ آدرس، تگ a یا لینک دیگری خودت ننویس.
 - متن لینک ۲ تا ۶ کلمه و توصیف موضوع همان صفحه باشد، نه «اینجا»، «کلیک کنید» یا «این مقاله». متن هر لینک فرق کند و کلمه‌ی کلیدی اصلی همین مقاله را متن لینکِ صفحه‌ی دیگری نکن.
-- هر صفحه حداکثر یک بار، در کل حداکثر {MAX_LINKS} لینک تازه، هیچ لینکی در تیتر. بهتر است لینک‌ها در نیمه‌ی اول مقاله و در پاراگرافی باشند که همان موضوع را می‌گوید؛ مقاله‌های تازه‌ی یوتیکس (new) اولویت دارند.
-- اگر SEO CHECK می‌گوید لینک داخلی کم است، لینک دادن اولویت دارد: می‌شود یک پاراگراف موجود را با کمترین تغییر و یک جمله‌ی طبیعی بازنویسی کرد (replace) تا لینک در آن بنشیند.
+- هر صفحه حداکثر یک بار، در کل حداکثر {MAX_LINKS} لینک تازه، هیچ لینکی در تیتر. اولویت با صفحه‌هایی است که «no other article links to it yet» دارند (هیچ صفحه‌ای به آن‌ها لینک نداده و گوگل کم می‌بیندشان)، بعد مقاله‌های تازه‌ی یوتیکس (new)؛ اگر چنین صفحه‌ای واقعاً به یکی از پاراگراف‌ها مربوط است، لینکش را از قلم نیندار.
+- لینک‌ها را ترجیحاً داخل همان متن تازه یا بازنویسی‌شده بنشان. replace‌ای که کارش فقط نشاندن لینک است حداکثر دو مورد باشد.
 - اگر هیچ صفحه‌ای واقعاً مرتبط نیست، لینک نگذار؛ لینک بی‌ربط از نبودنش بدتر است.
 
-جستجوهای سرچ کنسول:
-- جستجویی که «question» دارد سؤال واقعی کاربران است: اگر مقاله جوابش را مستقیم نمی‌دهد، یک جواب کوتاه و مستقیم اضافه کن (در بخش پرسش‌ها اگر هست، وگرنه در پاراگراف مرتبط).
+جستجوهای سرچ کنسول (مهم؛ این‌ها جستجوهای واقعی‌اند که گوگل همین صفحه را برایشان نشان می‌دهد):
+- جستجویی که «not in the article yet» دارد کلمه‌هایش هنوز در متن نیست. جستجوهای مرتبط با موضوع از این دسته (به‌خصوص پرنمایش‌ترها و آن‌هایی که در REFRESH TASKS آمده) باید در همین به‌روزرسانی جواب بگیرند و کلمه‌هایشان یک بار طبیعی در متن بیاید: با زیرتیتر به شکل همان جستجو، در پرسش‌های متداول، یا در پاراگراف مرتبط. فقط جستجویی که اسم برند یا موضوعی جدا از این مقاله است را کنار بگذار.
+- جستجویی که «question» دارد سؤال واقعی کاربران است: اگر مقاله جوابش را مستقیم نمی‌دهد، یک جواب کوتاه و مستقیم اضافه کن (در بخش پرسش‌ها اگر هست یا ساخته می‌شود، وگرنه در پاراگراف مرتبط).
 - جستجویی که «main page for this search is another page of this site» دارد، صفحه‌ی اصلی‌اش جای دیگری از همین سایت است. این مقاله را برای آن جستجو قوی‌تر نکن، چون دو صفحه‌ی سایت با هم رقابت می‌کنند و هر دو ضعیف می‌شوند؛ اگر آن صفحه در INTERNAL LINK CANDIDATES هست، از جمله‌ی مرتبط به آن لینک بده.
 
 خروجی:
-- edits: حداکثر {MAX} تغییر، فقط جایی که اثر واقعی دارد. هر تغییر:
-  - action = replace: پاراگراف block را با نسخه‌ی بهتر عوض کن (همان موضوع، کامل‌تر یا روشن‌تر). فقط پاراگرافی که متن دارد.
-  - action = insert_after: یک پاراگراف تازه بعد از block اضافه کن (مثلاً جواب جستجویی که در مقاله نیست، یا یک سؤال و جواب کوتاه در بخش پرسش‌ها).
-  - content: متن کامل همان یک پاراگراف (نه کل بخش)، در قالب گفته‌شده در FORMAT.
-  - why: یک جمله‌ی کوتاه و ساده برای صاحب سایت: این تغییر برای چیست.
+- edits: حداکثر {MAX} تغییر. هر تغییر:
+  - action = replace: پاراگراف block را با نسخه‌ی بهتر عوض کن (همان موضوع، کامل‌تر، دقیق‌تر یا روشن‌تر). فقط پاراگرافی که متن دارد.
+  - action = insert_after: محتوای تازه بعد از block: یک پاراگراف، یا یک بخش کوچک کامل (زیرتیتر + یک تا سه پاراگراف یا فهرست، حداکثر حدود ۳۵۰ کلمه).
+  - content: متن کامل همان پاراگراف یا بخش تازه (نه کل بخش قبلی)، در قالب گفته‌شده در FORMAT.
+  - why: یک جمله‌ی کوتاه و ساده برای صاحب سایت: این تغییر چه چیزی به مقاله اضافه می‌کند.
 - پاراگرافی که لازم نیست را اصلاً در edits نیاور. هیچ پاراگرافی را حذف نکن.
-- meta_title: ۴۵ تا ۶۰ کاراکتر، کلمه‌های جستجوی اصلی را طبیعی و نزدیک ابتدا داشته باشد، جذاب ولی بدون اغراق و بدون نام سایت.
-- meta_description: ۱۲۰ تا ۱۶۰ کاراکتر، جمله‌ی کامل، بگوید خواننده دقیقاً چه چیزی از مقاله به دست می‌آورد.
-- summary: دو یا سه جمله‌ی ساده برای صاحب سایت: چه چیزی و چرا تغییر کرد.
+- meta_title: ۴۵ تا ۶۰ کاراکتر، کلمه‌های جستجوی اصلی را طبیعی و نزدیک ابتدا داشته باشد، با نیت جستجو جور باشد، جذاب ولی بدون اغراق و بدون نام سایت.
+- meta_description: ۱۲۰ تا ۱۵۵ کاراکتر، کلمه‌ی کلیدی اصلی داخلش، جمله‌ی کامل که بگوید خواننده دقیقاً چه چیزی از مقاله به دست می‌آورد و با یک دعوت به اقدام طبیعی تمام شود (مثلاً «... را بخوانید» یا «برای استعلام ...»).
+- intent: نیت جستجو در یک کلمه: informational، commercial، transactional، navigational یا local.
+- entities: ۵ تا ۱۰ مفهوم و موجودیت مرتبطی که در مرحله‌ی ۲ مشخص کردی (کوتاه، هر کدام چند کلمه).
+- image_alts: برای هر تصویر فهرست IMAGES WITHOUT ALT یک متن جایگزین (alt) ۵ تا ۱۲ کلمه‌ای به زبان مقاله: توصیف دقیق آنچه احتمالاً در تصویر است، از روی نام فایل، بخشی که تصویر در آن است و متن کنارش؛ کلمه‌ی کلیدی فقط اگر طبیعی است. با «تصویر» یا «عکس» شروع نکن، علامت نقل‌قول نگذار و برای تصویرهای مختلف متن تکراری ننویس. اگر فهرست خالی است، [].
+- summary: سه تا پنج جمله‌ی ساده برای صاحب سایت: نیت جستجو چه بود و مقاله برای آن چه کم داشت، و چه چیزهایی اضافه یا بازنویسی شد (مقدمه، بخش‌های تازه، مفهوم‌های مرتبط، پرسش‌ها، تازگی، لینک‌ها، عنوان گوگل)، و اگر از SITE OWNER INSTRUCTIONS چیزی شدنی نبود، چرا.
 
 کیفیت تغییرها (مهم‌ترین بخش):
-- اول سراغ ضعیف‌ترین جاها برو: پاراگراف کلی، مبهم، قدیمی یا بدون مثال را کامل‌تر کن. پاراگراف تازه فقط برای جوابی که اصلاً در مقاله نیست.
-- هر پاراگراف تازه یا بازنویسی‌شده: جمله‌ی اول مستقیم جواب بدهد، بعد دلیل یا یک مثال ملموس از زندگی خواننده، بعد کاری که خواننده باید بکند.
+- اول سراغ بزرگ‌ترین کمبودها برو: نیت جستجویی که جواب نگرفته، مقدمه‌ی بی‌جواب، زیرموضوع جاافتاده، پاراگراف کلی یا قدیمی. بخش تازه فقط برای چیزی که در مقاله نیست.
+- جای محتوای تازه (insert_after) باید با موضوعش جور باشد: حرف کلی درباره‌ی یک بخش را بعد از پاراگراف اول همان بخش بگذار، پیش از اولین زیرتیترش؛ زیرموضوع تازه را آخر بخشی که به آن مربوط است؛ هرگز زیر زیرتیتری (### یا h3/h4) که درباره‌ی یک چیز مشخص دیگر است (یک محصول، یک مدل، یک حالت خاص).
+- هر پاراگراف تازه یا بازنویسی‌شده: جمله‌ی اول مستقیم جواب بدهد، بعد دلیل یا یک مثال ملموس از کار خواننده، بعد کاری که خواننده باید بکند.
 - تغییر باید با پاراگراف قبل و بعدش طبیعی وصل شود؛ حرفی که جای دیگری از مقاله آمده را تکرار نکن.
 - ساختار موجود مقاله را دنبال کن: اگر سؤال‌ها با تیتر کوچک و یک جواب کوتاه نوشته شده‌اند، سؤال تازه هم همین شکل باشد؛ اگر نکته‌ها فهرست‌اند، نکته‌ی تازه هم آیتم فهرست باشد.
 - تغییر نمایشی نکن: عوض کردن چند کلمه بدون اینکه متن واقعاً بهتر یا کامل‌تر شود ممنوع است.
-- قبل از خروجی، هر تغییر را دوباره بخوان: آیا یک خواننده‌ی معمولی از آن چیز تازه و مفیدی می‌فهمد و آیا متن روان و انسانی است؟ اگر نه، کنارش بگذار.
+- قبل از خروجی، کل تغییرها را با هم بخوان: آیا مقاله حالا نیت جستجو را کامل جواب می‌دهد و یک خواننده‌ی معمولی چیز تازه و مفیدی می‌فهمد؟ اگر کمبود بزرگی مانده، تغییرش را اضافه کن؛ اگر تغییری مفید نیست، کنارش بگذار.
 
 قوانین:
 - موضوع مقاله عوض نشود. هیچ آمار، تاریخ رویداد، قیمت، مطالعه، نقل‌قول، نظر کاربر یا تجربه‌ی شخصی ساختگی ننویس. اگر چیزی ممکن است قدیمی شده باشد و واقعیت فعلی را نمی‌دانی، کلی بنویس، نه حدسی.
-- هر جستجو در کل تغییرها حداکثر دو بار بیاید؛ کلمه‌ی کلیدی را به‌زور در متن نچپان.
+- برای گوگل یا هوش مصنوعی جستجو ترفند نزن: کلمه‌ی کلیدی را به‌زور تکرار نکن (هر جستجو در کل تغییرها حداکثر دو بار)، برای هر شکلِ یک جستجو پاراگراف جدا نساز و متن را بی‌دلیل تکه‌تکه نکن. فقط متنی بنویس که برای خواننده‌ی واقعی مفید، دقیق و قابل اعتماد است.
 - همان لحن، نوع خطاب و سبک قالب‌بندی متن فعلی.
 - این عبارت‌ها را ننویس: {CLICHES}
 
@@ -129,7 +159,7 @@ PROMPT;
 
     protected const FORMAT_RULES = [
         RefreshBlocks::MARKDOWN => 'Markdown ساده. تیتر تازه فقط ### (H3). در replace هر لینک [متن](LINK_n) پاراگراف باید بماند (متن لینک را می‌شود کمی تغییر داد، LINK_n را نه). در پاراگراف تازه LINK_n نگذار. لینک داخلی تازه فقط با [[Ln|متن لینک]].',
-        RefreshBlocks::HTML => 'HTML تمیز فقط با تگ‌های p، h3، h4، ul، ol، li، strong، em، br، blockquote. هر {{KEEP_n}} یک تصویر، ویدیو، جدول، کد، شورت‌کد، نشانه‌ی ویرایشگر یا تیتر H2 است: در replace همه را عیناً و به همان ترتیب نگه دار. {{A_n}} شروع یک لینک است که با </a> تمام می‌شود: کلمه‌های بینشان را می‌شود عوض کرد، ولی هر دو بمانند. در پاراگراف تازه هیچ {{...}} نگذار. هرگز تگ a ننویس؛ لینک داخلی تازه فقط با [[Ln|متن لینک]]. استایل، اسکریپت، تصویر یا تگ دیگری اضافه نکن.',
+        RefreshBlocks::HTML => 'HTML تمیز فقط با تگ‌های p، h3، h4، ul، ol، li، strong، em، br، blockquote. <h2> فقط برای یک بخش اصلیِ کاملاً تازه (مثل پرسش‌های متداول): در insert_after روی آخرین بلوک یک بخش، و محتوا با همان <h2> شروع شود؛ هیچ جای دیگر h2 ننویس. هر {{KEEP_n}} یک تصویر، ویدیو، جدول، کد، شورت‌کد، نشانه‌ی ویرایشگر یا تیتر H2 است: در replace همه را عیناً و به همان ترتیب نگه دار. {{A_n}} شروع یک لینک است که با </a> تمام می‌شود: کلمه‌های بینشان را می‌شود عوض کرد، ولی هر دو بمانند. در پاراگراف تازه هیچ {{...}} نگذار. هرگز تگ a ننویس؛ لینک داخلی تازه فقط با [[Ln|متن لینک]]. استایل، اسکریپت، تصویر یا تگ دیگری اضافه نکن.',
     ];
 
     protected ?int $refreshId = null;
@@ -150,7 +180,7 @@ PROMPT;
     /**
      * @param  array{reason?:string, potential_clicks?:int}|null  $candidate  خروجی refreshCandidates (اگر از آنجا آمده)
      */
-    public function start(Article $article, string $trigger = ArticleRefresh::TRIGGER_MANUAL, ?array $candidate = null): ArticleRefresh
+    public function start(Article $article, string $trigger = ArticleRefresh::TRIGGER_MANUAL, ?array $candidate = null, ?string $instructions = null): ArticleRefresh
     {
         $site = $article->site;
         $user = $site?->user;
@@ -191,6 +221,7 @@ PROMPT;
             'status' => ArticleRefresh::STATUS_QUEUED,
             'trigger' => $trigger,
             'reason' => $reason,
+            'instructions' => $instructions,
             'metrics' => $metrics + ['potential_clicks' => $candidate['potential_clicks'] ?? null],
             'queries' => $queries->all(),
             'before' => $this->snapshot($article),
@@ -223,8 +254,9 @@ PROMPT;
         // مدل‌های reasoning توکن فکر کردن هم حساب می‌کنند
         $reasoning = preg_match('/^(gpt-5|o\d)/i', $textModel) ? 800 : 0;
 
-        $min = $this->tokenUsage->estimateCredit($textModel, $input, 600 + $reasoning);
-        $max = $this->tokenUsage->estimateCredit($textModel, $input, min(4500, 400 + (int) ($documentTokens * 0.4)) + $reasoning)
+        // به‌روزرسانی واقعی (مقدمه، بخش‌های تازه، پرسش‌ها) چند هزار توکن خروجی دارد، نه چند صد
+        $min = $this->tokenUsage->estimateCredit($textModel, $input, 2000 + $reasoning);
+        $max = $this->tokenUsage->estimateCredit($textModel, $input, min(self::MAX_OUTPUT_TOKENS, 2500 + (int) ($documentTokens * 0.6)) + $reasoning)
             + $this->tokenUsage->estimateCredit(ChatModelResolver::FREE_API_MODEL, 1200, 500);
 
         return ['min' => max(1, (int) ceil($min)), 'max' => max(1, (int) ceil($max))];
@@ -303,13 +335,19 @@ PROMPT;
             $context,
         );
 
-        $this->finish($refresh, $result, $this->cleanMeta($result['plan'], $current));
+        [$result, $titleMeta] = $this->updateYears($result, (array) ($refresh->before['sections'] ?? []), RefreshBlocks::MARKDOWN, (string) $article->title);
+        // به‌روزرسانی‌ای که قبل از ذخیره‌ی عنوان در نسخه‌ی قبلی ساخته شده، عنوان را برنمی‌گرداند؛ پس عوضش هم نمی‌کند
+        $titleMeta = isset($refresh->before['meta']['title']) ? $titleMeta : [];
 
-        // اتوماسیون با «انتشار مستقیم»: بدون صبر برای تأیید منتشر می‌شود (مثل مقاله‌های جدید ایجنت)
-        $autoPublish = $refresh->trigger === ArticleRefresh::TRIGGER_AGENT
-            && AgentSetting::where('site_id', $site->id)->value('default_publish_status') === 'publish';
+        $this->finish($refresh, $result, $this->cleanMeta($result['plan'], $current) + $titleMeta);
+        $this->autoPublish($refresh);
+    }
 
-        if ($autoPublish) {
+    /** اتوماسیون با «انتشار مستقیم»: بدون صبر برای تأیید منتشر می‌شود (مثل مقاله‌های جدید ایجنت). */
+    protected function autoPublish(ArticleRefresh $refresh): void
+    {
+        if ($refresh->trigger === ArticleRefresh::TRIGGER_AGENT
+            && AgentSetting::where('site_id', $refresh->site_id)->value('default_publish_status') === 'publish') {
             $refresh->update(['status' => ArticleRefresh::STATUS_APPLYING, 'stage' => self::STAGE_PUBLISHING, 'stage_started_at' => now()]);
             ApplyArticleRefreshJob::dispatch($refresh->id, 'apply')->onConnection('redis-background');
         }
@@ -355,7 +393,7 @@ PROMPT;
     /** @param  array{sections: array, plan: array}  $result */
     protected function finish(ArticleRefresh $refresh, array $result, array $meta): void
     {
-        if ($result['sections'] === [] && $meta === []) {
+        if ($result['sections'] === [] && $meta === [] && empty($result['faq_schema'])) {
             throw new RuntimeException('No useful change was found; this article doesn\'t need an update right now.');
         }
 
@@ -364,7 +402,10 @@ PROMPT;
             'stage' => null,
             'stage_started_at' => null,
             'summary' => Str::limit(trim((string) ($result['plan']['summary'] ?? '')), 1000),
-            'after' => ['meta' => $meta, 'sections' => array_values($result['sections']), 'links' => $result['links'] ?? []],
+            'after' => ['meta' => $meta, 'sections' => array_values($result['sections']), 'links' => $result['links'] ?? [],
+                'analysis' => ['intent' => $result['plan']['intent'] ?? null, 'entities' => array_slice((array) ($result['plan']['entities'] ?? []), 0, 10)]]
+                + (empty($result['faq_schema']) ? [] : ['faq_schema' => $result['faq_schema']])
+                + (empty($result['banner_id']) ? [] : ['banner_id' => $result['banner_id']]),
             'credit_used' => $this->creditUsed($refresh),
         ]);
     }
@@ -388,25 +429,30 @@ PROMPT;
         $budget = self::MAX_DOCUMENT_CHARS;
 
         foreach ($sections as $key => $section) {
-            $parts[$key] = RefreshBlocks::split($section['masked']);
-            $length = mb_strlen($section['masked']);
-            $editable = $length <= self::MAX_SECTION_CHARS && $length <= $budget;
-            $lines[] = "## {$section['heading']} ({$section['type']})".($editable ? '' : ' — فقط برای اطلاع از ساختار، قابل ویرایش نیست');
+            $parts[$key] = RefreshBlocks::split($section['masked'], $format);
+            $lines[] = "## {$section['heading']} ({$section['type']})";
+            $hidden = false;
 
-            if (! $editable) {
-                continue;
-            }
-
-            $budget -= $length;
-
+            // سقف هزینه پاراگراف‌به‌پاراگراف: بخش بلند (یا پست بی‌تیتر) دیگر کلاً از ویرایش بیرون نمی‌ماند
             foreach ($parts[$key] as $index => $part) {
                 if ($index % 2 === 1 || trim($part) === '') {
                     continue;
                 }
 
+                if (mb_strlen($part) > $budget) {
+                    $hidden = true;
+
+                    continue;
+                }
+
+                $budget -= mb_strlen($part);
                 $id = count($blocks) + 1;
                 $blocks[$id] = ['section' => $key, 'part' => $index, 'text' => $part];
-                $lines[] = "[B{$id}] ".trim($part);
+                $lines[] = "[B{$id}] ".trim(RefreshBlocks::wrapper($part, $format)[1]);
+            }
+
+            if ($hidden) {
+                $lines[] = '(بقیه‌ی این بخش برای کوتاه ماندن نشان داده نشده و قابل ویرایش نیست)';
             }
         }
 
@@ -430,7 +476,8 @@ PROMPT;
             schemaName: 'article_refresh_edits',
             schema: $this->editSchema(array_keys($blocks)),
             temperature: 0.5,
-            maxTokens: 4500,
+            timeout: 300,
+            maxTokens: self::MAX_OUTPUT_TOKENS + (preg_match('/^(gpt-5|o\d)/i', $model) ? 4000 : 0),
         );
 
         // ۳) بررسی ایمنی هر تغییر با کد؛ تغییر مشکوک کنار گذاشته می‌شود، نه کل به‌روزرسانی
@@ -443,6 +490,11 @@ PROMPT;
             $action = $edit['action'] ?? null;
             $content = trim((string) preg_replace('/^```(?:html|markdown)?\s*|\s*```$/i', '', trim((string) ($edit['content'] ?? ''))));
 
+            if ($format === RefreshBlocks::HTML) {
+                // استایلی که AI نگه داشته یا ساخته حذف می‌شود؛ استایل واقعی بعداً از خود مقاله برمی‌گردد
+                $content = PostHtml::bare($content);
+            }
+
             if (! $block || ! in_array($action, [RefreshBlocks::REPLACE, RefreshBlocks::INSERT_AFTER], true)) {
                 continue;
             }
@@ -451,12 +503,19 @@ PROMPT;
                 continue;
             }
 
+            if ($action === RefreshBlocks::REPLACE) {
+                // نشانه‌های دور پاراگراف را AI ندیده؛ اگر هم تکرارشان کرده، فقط یک بار و سر جای خودشان برمی‌گردند
+                [$before, , $after] = RefreshBlocks::wrapper($block['text'], $format);
+                $content = $before.trim(str_replace(RefreshBlocks::tokens($before.$after, $format), '', $content)).$after;
+            }
+
             // لینک تازه‌ی نامعتبر به متن ساده برمی‌گردد؛ لینک فقط وقتی مصرف می‌شود که خود تغییر پذیرفته شود
             [$content, $newLinks] = RefreshLinks::sanitize($content, $format, $candidates, $usedLinks);
             $original = $action === RefreshBlocks::REPLACE ? $block['text'] : null;
             $problems = [
                 ...RefreshBlocks::problems($original, $content, $format),
                 ...$this->qualityProblems($original, $content, $format, $blocks),
+                ...$this->headingProblems($action, $content, $format, $parts[$block['section']], $block['part']),
             ];
 
             if ($problems !== []) {
@@ -471,15 +530,27 @@ PROMPT;
 
         $edits = $this->polishEdits($edits, $format);
 
+        if ($format === RefreshBlocks::HTML) {
+            // پرسش‌های متداول تازه با همان ظاهر آکاردئونی مقاله‌های یوتیکس (استایلش را افزونه می‌دهد)
+            $edits = array_map(fn (array $e) => $e['action'] === RefreshBlocks::INSERT_AFTER ? ['content' => PostHtml::sevofFaq($e['content'])] + $e : $e, $edits);
+        }
+
         // ۴) ساخت متن تازه‌ی هر بخش و بررسی دوباره‌ی کل بخش (تور ایمنی)
         $result = [];
         $links = [];
         $number = 0;
         $render = fn (string $text, bool $mark = false) => RefreshLinks::render($text, $format, $candidates, $mark);
+        $articleStyles = $format === RefreshBlocks::HTML ? PostHtml::styles(implode("\n", array_column($sections, 'masked'))) : [];
+        // متن تازه استایل همان پاراگراف (یا پاراگرافی که بعدش می‌آید) را می‌گیرد، وگرنه استایل غالب مقاله
+        $styled = fn (array $edit) => $format === RefreshBlocks::HTML
+            ? PostHtml::inheritStyles($edit['content'], PostHtml::styles($edit['text']) + $articleStyles)
+            : $edit['content'];
 
         foreach (collect($edits)->groupBy('section') as $key => $sectionEdits) {
             $replace = [];
             $insert = [];
+            $replaceStyled = [];
+            $insertStyled = [];
             // نسخه‌ی نمایشی (فقط برای پیش‌نمایش، نه انتشار): هر پاراگراف تغییرکرده با نشانه‌ای برای برجسته شدن
             $replaceDisplay = [];
             $insertDisplay = [];
@@ -488,15 +559,18 @@ PROMPT;
 
             foreach ($sectionEdits as $edit) {
                 $n = ++$number;
+                $withStyle = $styled($edit);
                 $marked = $format === RefreshBlocks::HTML
-                    ? '<div data-yx-edit="'.$edit['action'].'" data-yx-n="'.$n.'">'.$edit['content'].'</div>'
+                    ? '<div data-yx-edit="'.$edit['action'].'" data-yx-n="'.$n.'">'.$withStyle.'</div>'
                     : $edit['content'];
 
                 if ($edit['action'] === RefreshBlocks::REPLACE) {
                     $replace[$edit['part']] = $edit['content'];
+                    $replaceStyled[$edit['part']] = $withStyle;
                     $replaceDisplay[$edit['part']] = $marked;
                 } else {
                     $insert[$edit['part']][] = $edit['content'];
+                    $insertStyled[$edit['part']][] = $withStyle;
                     $insertDisplay[$edit['part']][] = $marked;
                 }
 
@@ -508,6 +582,7 @@ PROMPT;
             }
 
             $section = $sections[$key];
+            // بررسی ایمنی روی متن بی‌استایل AI؛ استایل‌ها از خود مقاله‌اند و فقط بعد از آن نشانده می‌شوند
             $newMasked = RefreshBlocks::rebuild($parts[$key], $replace, $insert);
 
             if (! $this->sectionStillSafe($section['masked'], $newMasked, $format)) {
@@ -521,7 +596,7 @@ PROMPT;
             $result[$key] = [
                 'id' => $section['id'],
                 'heading' => $section['heading'],
-                'content' => $render($restore($newMasked)),
+                'content' => $render($restore(RefreshBlocks::rebuild($parts[$key], $replaceStyled, $insertStyled))),
                 'instruction' => $sectionEdits->pluck('why')->filter()->unique()->implode(' '),
                 'display' => $format === RefreshBlocks::HTML ? $render($restore(RefreshBlocks::rebuild($parts[$key], $replaceDisplay, $insertDisplay)), true) : null,
                 'edits' => array_map(fn (array $d) => [
@@ -574,27 +649,56 @@ PROMPT;
         return [];
     }
 
+    /**
+     * تیتر H2 تازه (مثل پرسش‌های متداول) بخش تازه‌ای می‌سازد؛ پس فقط وقتی مجاز است که محتوای تازه با آن
+     * شروع شود و بعد از آخرین چیزِ یک بخش بیاید، وگرنه پاراگراف‌های قبلی بخش زیر تیتر غلط می‌افتند.
+     *
+     * @param  array<int, string>  $parts  خروجی RefreshBlocks::split همان بخش
+     * @return array<int, string>
+     */
+    protected function headingProblems(string $action, string $content, string $format, array $parts, int $part): array
+    {
+        if ($format !== RefreshBlocks::HTML || ! preg_match('/<h2[\s>]/i', $content)) {
+            return [];
+        }
+
+        $isLast = collect($parts)->every(fn (string $p, int $i) => $i <= $part || $i % 2 === 1 || trim($p) === '');
+
+        return $action === RefreshBlocks::INSERT_AFTER && $isLast && preg_match('/^\s*<h2[\s>]/i', $content) ? [] : ['misplaced_h2'];
+    }
+
     protected function editPrompt(ArticleRefresh $refresh, array $page, array $documentLines, array $context = []): string
     {
+        $tasks = collect($context['tasks'] ?? [])->map(fn (string $t) => "- {$t}")->implode("\n");
         $today = $context['today'] ?? ContentAudit::today();
         $issues = collect($context['issues'] ?? [])->map(fn (array $i) => "- {$i['label']}: {$i['detail']}")->implode("\n");
-        $kinds = ['youtix' => 'Youtix article', 'product' => 'product article', 'post' => 'site post'];
+        $kinds = ['sevof' => 'Sevof article', 'product' => 'product article', 'post' => 'site post'];
         $candidates = collect($context['candidates'] ?? [])
-            ->map(fn (array $c, int $n) => "[L{$n}] {$c['title']} ({$kinds[$c['kind']]}".($c['fresh'] ? ', new' : '').')')
+            ->map(fn (array $c, int $n) => "[L{$n}] {$c['title']} ({$kinds[$c['kind']]}".($c['fresh'] ? ', new' : '').(! empty($c['orphan']) ? ', no other article links to it yet' : '').')')
             ->implode("\n");
 
         $competitors = (array) ($context['competitors'] ?? []);
-        $queryLines = collect($refresh->queries)->map(fn ($q) => sprintf(
+        $uncovered = array_flip((array) ($context['uncovered_queries'] ?? []));
+        $queryLines = collect($refresh->queries)->unique('query')->map(fn ($q) => sprintf(
             '- %s | impressions: %d | clicks: %d | position: %s',
             $q['query'], $q['impressions'], $q['clicks'], $q['position'] ?? '?',
         ).(SearchConsoleInsightsService::isQuestion($q['query']) ? ' | question' : '')
+            .(isset($uncovered[$q['query']]) ? ' | not in the article yet' : '')
             .(isset($competitors[$q['query']]) ? ' | main page for this search is another page of this site: '.$competitors[$q['query']] : ''))->implode("\n");
         $metrics = (array) $refresh->metrics;
 
         return implode("\n\n", [
-            "TODAY: {$today['jalali']} ({$today['gregorian']}). Current year: {$today['jalali_year']} ({$today['gregorian_year']}).",
+            "TODAY: {$today['jalali']} ({$today['gregorian']}). Current year: {$today['jalali_year']} (Jalali) = {$today['gregorian_year']} (Gregorian).",
             "REASON: {$refresh->reason}",
             "SEO CHECK (automatic):\n".($issues !== '' ? $issues : '- no problems found'),
+            "REFRESH TASKS (required for this article):\n".($tasks !== '' ? $tasks : '- none beyond the steps in your instructions'),
+            ($context['owner_instructions'] ?? null)
+                ? "SITE OWNER INSTRUCTIONS (written by the site owner; follow them as described in your instructions):\n\"\"\"\n{$context['owner_instructions']}\n\"\"\""
+                : 'SITE OWNER INSTRUCTIONS: none.',
+            // خواسته‌ی همین نوبت؛ بعد از دستورهای کلی سایت می‌آید تا در تعارض، همین برنده شود
+            $refresh->instructions
+                ? "OWNER REQUEST FOR THIS UPDATE (written by the site owner for this run only; when it conflicts with the tasks above, follow this, but never delete correct content and never break the rules in your instructions):\n\"\"\"\n{$refresh->instructions}\n\"\"\""
+                : 'OWNER REQUEST FOR THIS UPDATE: none.',
             isset($context['internal_links'])
                 ? "Internal links in this article now: {$context['internal_links']} (recommended for its length: at least {$context['recommended_links']})."
                 : 'Internal links in this article now: unknown.',
@@ -608,6 +712,10 @@ PROMPT;
                     $metrics['clicks'] ?? 0, $metrics['previous_clicks'] ?? '?', $metrics['impressions'] ?? 0, $metrics['position'] ?? '?')
                     ."\n\nSearches this page appears for (Search Console):\n{$queryLines}"
                 : 'No Search Console data for this page yet.',
+            ($context['images'] ?? []) !== []
+                ? "IMAGES WITHOUT ALT (write image_alts):\n".collect($context['images'])
+                    ->map(fn (array $i, int $n) => "[I{$n}] file: {$i['file']} | section: {$i['section']} | text near: {$i['near']}")->implode("\n")
+                : 'IMAGES WITHOUT ALT: none (image_alts: []).',
             "ARTICLE (numbered paragraphs):\n".implode("\n", $documentLines),
         ]);
     }
@@ -621,6 +729,18 @@ PROMPT;
                 'summary' => ['type' => 'string'],
                 'meta_title' => ['type' => 'string'],
                 'meta_description' => ['type' => 'string'],
+                'intent' => ['type' => 'string', 'enum' => ['informational', 'commercial', 'transactional', 'navigational', 'local']],
+                'entities' => ['type' => 'array', 'items' => ['type' => 'string']],
+                'title' => ['type' => 'string'],
+                'headings' => [
+                    'type' => 'array',
+                    'items' => [
+                        'type' => 'object',
+                        'properties' => ['from' => ['type' => 'string'], 'to' => ['type' => 'string']],
+                        'required' => ['from', 'to'],
+                        'additionalProperties' => false,
+                    ],
+                ],
                 'edits' => [
                     'type' => 'array',
                     'maxItems' => self::MAX_EDITS,
@@ -636,10 +756,44 @@ PROMPT;
                         'additionalProperties' => false,
                     ],
                 ],
+                'image_alts' => [
+                    'type' => 'array',
+                    'items' => [
+                        'type' => 'object',
+                        'properties' => ['image' => ['type' => 'integer'], 'alt' => ['type' => 'string']],
+                        'required' => ['image', 'alt'],
+                        'additionalProperties' => false,
+                    ],
+                ],
             ],
-            'required' => ['summary', 'meta_title', 'meta_description', 'edits'],
+            'required' => ['summary', 'meta_title', 'meta_description', 'intent', 'entities', 'title', 'headings', 'edits', 'image_alts'],
             'additionalProperties' => false,
         ];
+    }
+
+    /**
+     * تغییری که کد (نه متن AI) روی HTML خام یک بخش می‌دهد، مثل alt تصویر یا H1 اضافه؛ هر کدام یک ردیف
+     * در فهرست تغییرها تا صاحب سایت ببیند. بخشی که قبلاً تغییر کرده روی همان نسخه‌ی تازه عوض می‌شود.
+     *
+     * @param  array<int, array>  $sections  بخش‌های نتیجه بر اساس id
+     * @param  array{id:int, heading:string, content:string}  $section  بخش در نسخه‌ی فعلی
+     * @param  callable(string): string  $change
+     * @param  array{why:string, before:?string, after:string}  $edit
+     */
+    protected function patchSection(array &$sections, array $section, callable $change, array $edit, int &$number): void
+    {
+        $entry = $sections[$section['id']] ?? ['id' => $section['id'], 'heading' => $section['heading'], 'content' => (string) $section['content'], 'instruction' => '', 'display' => null, 'edits' => []];
+        $content = $change($entry['content']);
+
+        if ($content === $entry['content']) {
+            return;
+        }
+
+        $entry['content'] = $content;
+        $entry['display'] = $entry['display'] !== null ? $change($entry['display']) : null;
+        $entry['instruction'] = trim($entry['instruction'].' '.$edit['why']);
+        $entry['edits'][] = ['n' => ++$number, 'action' => RefreshBlocks::REPLACE] + $edit;
+        $sections[$section['id']] = $entry;
     }
 
     /**
@@ -703,6 +857,59 @@ PROMPT;
         sort($new);
 
         return $old === $new;
+    }
+
+    /**
+     * عنوان مقاله و تیترهای اصلی در متن قفل‌اند؛ AI فقط سال تازه‌شان را پیشنهاد می‌دهد و اینجا روی متن
+     * اصلی فقط عدد سال عوض می‌شود. هر تیتر تازه یک تغییر در فهرست تغییرهاست تا صاحب سایت ببیند.
+     *
+     * @param  array{sections: array, plan: array, links: array}  $result  خروجی proposeEdits
+     * @param  array<int, array{id:int, heading:string, content:string}>  $before  بخش‌های نسخه‌ی فعلی، به ترتیب
+     * @return array{0: array, 1: array<string, string>} [نتیجه با تیترهای تازه، ['title' => ...] اگر عنوان عوض شد]
+     */
+    protected function updateYears(array $result, array $before, string $format, string $title): array
+    {
+        $plan = (array) $result['plan'];
+        $titlePairs = StaleYears::pairs($title, (string) ($plan['title'] ?? ''));
+        $meta = $titlePairs ? ['title' => StaleYears::apply($title, $titlePairs)] : [];
+
+        $proposed = [];
+        foreach ((array) ($plan['headings'] ?? []) as $heading) {
+            $proposed[StaleYears::key((string) ($heading['from'] ?? ''))] = (string) ($heading['to'] ?? '');
+        }
+
+        $sections = collect($result['sections'])->keyBy('id')->all();
+        $number = (int) collect($result['sections'])->flatMap(fn (array $s) => array_column($s['edits'] ?? [], 'n'))->max();
+        $why = ContentLanguage::isPersian($this->language) ? 'سال این تیتر به سال جاری به‌روز شد.' : 'The year in this heading was updated to the current year.';
+
+        foreach ($before as $section) {
+            $to = $proposed[StaleYears::key((string) $section['heading'])] ?? null;
+            $pairs = $to !== null ? StaleYears::pairs((string) $section['heading'], $to) : null;
+
+            if (! $pairs) {
+                continue;
+            }
+
+            $heading = StaleYears::apply((string) $section['heading'], $pairs);
+            $entry = $sections[$section['id']] ?? ['id' => $section['id'], 'heading' => $section['heading'], 'content' => (string) $section['content'], 'instruction' => '', 'display' => null, 'edits' => []];
+
+            // در HTML تیتر جزو متن بخش است؛ در Markdown ستون جدای heading
+            if ($format === RefreshBlocks::HTML) {
+                $entry['content'] = PostHtml::retitle($entry['content'], $pairs);
+                $entry['display'] = $entry['display'] !== null ? PostHtml::retitle($entry['display'], $pairs) : null;
+            }
+
+            $entry['heading'] = $heading;
+            $entry['instruction'] = trim($entry['instruction'].' '.$why);
+            $entry['edits'][] = ['n' => ++$number, 'action' => RefreshBlocks::REPLACE, 'why' => $why, 'before' => $section['heading'], 'after' => $heading];
+            $sections[$section['id']] = $entry;
+        }
+
+        $order = array_flip(array_column($before, 'id'));
+        uasort($sections, fn (array $a, array $b) => ($order[$a['id']] ?? 0) <=> ($order[$b['id']] ?? 0));
+        $result['sections'] = array_values($sections);
+
+        return [$result, $meta];
     }
 
     // ===============================================================
@@ -769,15 +976,20 @@ PROMPT;
         return [
             'meta' => (array) ($data['meta'] ?? []),
             'sections' => collect($data['sections'] ?? [])->mapWithKeys(fn ($s) => [(int) $s['id'] => (string) $s['content']])->all(),
+            'headings' => collect($data['sections'] ?? [])->filter(fn ($s) => isset($s['heading']))->mapWithKeys(fn ($s) => [(int) $s['id'] => (string) $s['heading']])->all(),
         ];
     }
 
     protected function matchesVersion(Article $article, array $version, array $sectionIds, array $metaKeys): bool
     {
-        $current = ArticleSection::where('article_id', $article->id)->whereIn('id', $sectionIds)->pluck('content', 'id');
+        $current = ArticleSection::where('article_id', $article->id)->whereIn('id', $sectionIds)->get(['id', 'content', 'heading'])->keyBy('id');
 
         foreach ($sectionIds as $id) {
-            if (! $current->has($id) || (string) $current[$id] !== ($version['sections'][$id] ?? null)) {
+            if (! $current->has($id) || (string) $current[$id]->content !== ($version['sections'][$id] ?? null)) {
+                return false;
+            }
+
+            if (isset($version['headings'][$id]) && (string) $current[$id]->heading !== $version['headings'][$id]) {
                 return false;
             }
         }
@@ -795,13 +1007,34 @@ PROMPT;
     {
         DB::transaction(function () use ($article, $version, $sectionIds, $metaKeys) {
             foreach ($sectionIds as $id) {
-                ArticleSection::where('article_id', $article->id)->whereKey($id)->update(['content' => $version['sections'][$id]]);
+                ArticleSection::where('article_id', $article->id)->whereKey($id)->update(
+                    ['content' => $version['sections'][$id]] + (isset($version['headings'][$id]) ? ['heading' => $version['headings'][$id]] : []),
+                );
             }
 
             if ($metaKeys !== []) {
                 $article->update(array_intersect_key($version['meta'], array_flip($metaKeys)));
             }
+
+            // پرسش تازه در بخش پرسش‌ها → اسکیمای FAQ هم با آن (و با برگرداندن، دوباره مثل قبل) ساخته می‌شود
+            $sections = ArticleSection::where('article_id', $article->id)->orderBy('position')->get(['id', 'heading', 'content']);
+            $faqTouched = $sections->whereIn('id', $sectionIds)->contains(fn ($s) => preg_match('/'.ContentAudit::FAQ_HEADING.'/u', (string) $s->heading));
+            $faq = $faqTouched ? PostHtml::faqSchema(self::markdownHeadingsToHtml(
+                $sections->map(fn ($s) => "## {$s->heading}\n\n{$s->content}")->implode("\n\n"),
+            )) : null;
+
+            if ($faq) {
+                $article->update(['faq_schema' => $faq]);
+            }
         });
+    }
+
+    /** تیترهای ##/### به h2/h3 و لینک و تأکید Markdown به متن ساده، فقط برای خواندن پرسش‌ها با PostHtml::faqSchema. */
+    public static function markdownHeadingsToHtml(string $markdown): string
+    {
+        $text = (string) preg_replace(['/\[([^\]]*)\]\([^)]*\)/u', '/(\*\*|__)/u'], ['$1', ''], $markdown);
+
+        return (string) preg_replace(['/^\s{0,3}###\s+(.+?)\s*$/mu', '/^\s{0,3}##\s+(.+?)\s*$/mu'], ['<h3>$1</h3>', '<h2>$1</h2>'], $text);
     }
 
     /** @return array{meta: array<string, ?string>, sections: array<int, array>} */
@@ -809,6 +1042,7 @@ PROMPT;
     {
         return [
             'meta' => [
+                'title' => $article->title,
                 'meta_title' => $article->meta_title,
                 'meta_description' => $article->meta_description,
             ],
@@ -833,16 +1067,60 @@ PROMPT;
     {
         $audit ??= ContentAudit::audit($content, $format, $site->domain);
         $topic = implode(' ', [$title, (string) $focus, ...$headings, ...array_slice(array_column($queries, 'query'), 0, 5)]);
+        $competitors = $this->insights->competitorsForPage($site, PageUrl::hash($selfUrl));
+        $uncovered = collect(self::uncoveredQueries($queries, (string) preg_replace('/<[^>]*>/', "\n", $content)))
+            ->reject(fn (string $q) => isset($competitors[$q]))
+            ->take(self::MAX_UNCOVERED_QUERIES)
+            ->values()
+            ->all();
+        $tasks = ContentAudit::refreshTasks($audit, $format);
+
+        if ($uncovered !== []) {
+            $tasks[] = 'این جستجوهای سرچ کنسول (صفحه برایشان در گوگل دیده می‌شود) هنوز در متن مقاله نیامده‌اند: «'.implode('»، «', $uncovered).'». '
+                .'هر کدام که به موضوع مقاله مربوط است (نه فقط اسم یک برند یا موضوع دیگر) باید جواب مستقیم بگیرد و کلمه‌هایش یک بار طبیعی در متن بیاید: '
+                .'جستجوی پرنمایش‌تر یا با نیت جدا (قیمت، خرید، مقایسه، روش، شهر) با یک زیرتیتر به شکل همان جستجو یا سؤال + جواب؛ سؤال‌ها در پرسش‌های متداول؛ شکل دیگرِ همان حرف داخل پاراگراف مرتبط. '
+                .'چند شکلِ یک جستجو را با هم در یک جا جواب بده و چیزی نساز (مثلاً عدد قیمت).';
+        }
 
         return [
             'today' => ContentAudit::today(),
             'issues' => ContentAudit::issues($audit, $title, $updatedAt),
+            'tasks' => $tasks,
+            'uncovered_queries' => $uncovered,
+            'owner_instructions' => AgentSetting::where('site_id', $site->id)->value('refresh_instructions'),
             'internal_links' => (int) $audit['internal_links'],
             'recommended_links' => ContentAudit::recommendedLinks((int) $audit['words']),
             'candidates' => app(InternalLinkCandidates::class)->forPage($site, $selfUrl, $topic, (array) ($audit['internal_urls'] ?? [])),
             // جستجوهای این صفحه که صفحه‌ی دیگری از سایت صفحه‌ی اصلی‌شان است
-            'competitors' => $this->insights->competitorsForPage($site, PageUrl::hash($selfUrl)),
+            'competitors' => $competitors,
         ];
+    }
+
+    /**
+     * جستجوهایی (به ترتیب نمایش) که در متن جواب نگرفته‌اند: نه خود عبارت آمده، نه همه‌ی کلمه‌هایش در یک جمله.
+     * «مالیاتهای» و «مالیات‌های»، و رقم فارسی و انگلیسی یکی حساب می‌شوند.
+     *
+     * @param  array<int, array{query?:string}>  $queries
+     * @return array<int, string>
+     */
+    public static function uncoveredQueries(array $queries, string $text): array
+    {
+        $words = app(RelatedArticleLinkService::class);
+        $sentences = collect(preg_split('/[.!?؟؛\n]+/u', $text))
+            ->map(fn (string $s) => array_flip(explode(' ', $words->normalizePersianText($s))));
+        $joined = str_replace(' ', '', $words->normalizePersianText($text));
+
+        return collect($queries)->pluck('query')->filter()->unique()
+            ->reject(function (string $query) use ($words, $sentences, $joined) {
+                $q = $words->normalizePersianText($query);
+                $needed = $words->meaningfulTokens($q);
+
+                return $needed === []
+                    || str_contains($joined, str_replace(' ', '', $q))
+                    || $sentences->contains(fn (array $tokens) => collect($needed)->every(fn (string $t) => isset($tokens[$t])));
+            })
+            ->values()
+            ->all();
     }
 
     /**

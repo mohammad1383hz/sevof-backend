@@ -10,6 +10,8 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Cache;
+use Throwable;
 
 class RefreshSiteProductsJob implements ShouldQueue, ShouldBeUnique
 {
@@ -33,10 +35,18 @@ class RefreshSiteProductsJob implements ShouldQueue, ShouldBeUnique
     {
         $site = Site::find($this->siteId);
 
-        if (! $site) {
-            return;
+        try {
+            if ($site) {
+                $service->refresh($site);
+            }
+        } finally {
+            // نوار پیشرفتِ «تازه‌سازی دستی» (اگر کاربر شروعش کرده باشد) نماند
+            Cache::forget(SyncSiteProductsJob::progressKey((int) $this->siteId));
         }
+    }
 
-        $service->refresh($site);
+    public function failed(Throwable $e): void
+    {
+        Cache::forget(SyncSiteProductsJob::progressKey((int) $this->siteId));
     }
 }
