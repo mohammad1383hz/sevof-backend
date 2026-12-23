@@ -102,9 +102,13 @@ class FinalizeArticleJob implements ShouldQueue
 
         $this->article->idea?->update(['status' => 'used']);
 
-        if ($this->article->source === Article::SOURCE_AGENT) {
+        $autoPublish = (bool) $this->article->site->shopifyConnection?->autoPublishes();
+
+        if ($autoPublish || $this->article->source === Article::SOURCE_AGENT) {
             if ($imagesOk) {
-                PublishArticleJob::dispatch($this->article, 'auto');
+                $autoPublish
+                    ? PublishToShopifyJob::dispatch($this->article)
+                    : PublishArticleJob::dispatch($this->article, 'auto');
             } else {
                 Log::warning('FinalizeArticleJob: auto-publish skipped, images not valid', [
                     'article_id' => $this->article->id,

@@ -27,13 +27,21 @@ class ShopifyProductArticlePublishService implements ProductArticlePublisher
         return (bool) $article->shopify_article_id;
     }
 
-    public function createProductArticle(ProductArticle $article): array
+    /** Same as ShopifyPublishService::publishLive(). */
+    public function publishLive(ProductArticle $article): array
+    {
+        return $article->shopify_article_id
+            ? $this->updateProductArticle($article, live: true)
+            : $this->createProductArticle($article, live: true);
+    }
+
+    public function createProductArticle(ProductArticle $article, bool $live = false): array
     {
         if ($article->status !== ProductArticle::STATUS_COMPLETED) {
             return $this->fail($article, 'publish', 'The product article is still being generated.');
         }
 
-        $published = $this->shouldBePublished($article);
+        $published = $live || $this->shouldBePublished($article);
 
         return $this->execute(
             $article,
@@ -43,13 +51,13 @@ class ShopifyProductArticlePublishService implements ProductArticlePublisher
         );
     }
 
-    public function updateProductArticle(ProductArticle $article): array
+    public function updateProductArticle(ProductArticle $article, bool $live = false): array
     {
         if (! $article->shopify_article_id) {
             return $this->fail($article, 'update', 'This article has not been published to Shopify yet.');
         }
 
-        $published = $this->shouldBePublished($article);
+        $published = $live || $this->shouldBePublished($article);
 
         $result = $this->execute(
             $article,
@@ -61,7 +69,7 @@ class ShopifyProductArticlePublishService implements ProductArticlePublisher
         if (! $result['ok'] && ($result['status_code'] ?? 0) === 404) {
             $article->update(['shopify_article_id' => null, 'shopify_url' => null, 'wp_sync_status' => 'not_synced']);
 
-            return $this->createProductArticle($article);
+            return $this->createProductArticle($article, $live);
         }
 
         return $result;

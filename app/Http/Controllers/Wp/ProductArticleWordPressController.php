@@ -7,6 +7,7 @@ use App\Models\ProductArticle;
 use App\Models\Site;
 use App\Services\ProductArticlePublisherResolver;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 /**
  * انتشار مقاله‌ی محصول در مقصد سایت (WordPress or Shopify).
@@ -19,9 +20,9 @@ class ProductArticleWordPressController extends Controller
     ) {
     }
 
-    public function syncToWordPress(Site $site, ProductArticle $article): JsonResponse
+    public function syncToWordPress(Request $request, Site $site, ProductArticle $article): JsonResponse
     {
-        abort_unless($article->site_id === $site->id, 404);
+        $this->authorizeSiteAndArticle($request, $site, $article);
 
         $publisher = $this->resolver->for($article);
         $target = $publisher->target();
@@ -43,9 +44,9 @@ class ProductArticleWordPressController extends Controller
         ]);
     }
 
-    public function destroyOnWordPress(Site $site, ProductArticle $article): JsonResponse
+    public function destroyOnWordPress(Request $request, Site $site, ProductArticle $article): JsonResponse
     {
-        abort_unless($article->site_id === $site->id, 404);
+        $this->authorizeSiteAndArticle($request, $site, $article);
 
         $publisher = $this->resolver->for($article);
         $target = $publisher->target();
@@ -59,9 +60,9 @@ class ProductArticleWordPressController extends Controller
         return response()->json(['message' => "Product article removed from {$target}."]);
     }
 
-    public function syncStatus(Site $site, ProductArticle $article): JsonResponse
+    public function syncStatus(Request $request, Site $site, ProductArticle $article): JsonResponse
     {
-        abort_unless($article->site_id === $site->id, 404);
+        $this->authorizeSiteAndArticle($request, $site, $article);
 
         $publisher = $this->resolver->for($article);
         $target = $publisher->target();
@@ -73,5 +74,11 @@ class ProductArticleWordPressController extends Controller
         }
 
         return response()->json(['message' => "Product article status synced with {$target}."]);
+    }
+
+    private function authorizeSiteAndArticle(Request $request, Site $site, ProductArticle $article): void
+    {
+        abort_if($site->user_id !== $request->user()->id, 403, 'Forbidden.');
+        abort_unless($article->site_id === $site->id, 404);
     }
 }

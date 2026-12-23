@@ -317,8 +317,10 @@ class ShopifyClient
 
     public function query(string $query, array $variables = []): array
     {
+        $token = app(ShopifyTokenService::class)->accessToken($this->connection);
+
         try {
-            $response = Http::withHeaders(['X-Shopify-Access-Token' => (string) $this->connection->access_token])
+            $response = Http::withHeaders(['X-Shopify-Access-Token' => $token])
                 ->acceptJson()
                 ->timeout((int) config('shopify.timeout', 60))
                 ->retry(3, 1000, fn ($e) => $e instanceof ConnectionException

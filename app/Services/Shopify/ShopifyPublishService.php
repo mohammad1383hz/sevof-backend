@@ -22,9 +22,17 @@ class ShopifyPublishService implements ArticlePublisher
     {
     }
 
-    public function create(Article $article): array
+    /** Creates or updates the article and makes it visible, whatever the default publish status is. */
+    public function publishLive(Article $article): array
     {
-        $published = $this->shouldBePublished($article);
+        return $article->shopify_article_id
+            ? $this->update($article, live: true)
+            : $this->create($article, live: true);
+    }
+
+    public function create(Article $article, bool $live = false): array
+    {
+        $published = $live || $this->shouldBePublished($article);
 
         return $this->execute(
             $article,
@@ -34,13 +42,13 @@ class ShopifyPublishService implements ArticlePublisher
         );
     }
 
-    public function update(Article $article): array
+    public function update(Article $article, bool $live = false): array
     {
         if (! $article->shopify_article_id) {
             return $this->fail($article, ArticlePublishLog::ACTION_UPDATE, 'This article has not been published to Shopify yet.');
         }
 
-        $published = $this->shouldBePublished($article);
+        $published = $live || $this->shouldBePublished($article);
 
         $result = $this->execute(
             $article,
@@ -53,7 +61,7 @@ class ShopifyPublishService implements ArticlePublisher
         if (! $result['ok'] && ($result['status_code'] ?? 0) === 404) {
             $article->update(['shopify_article_id' => null, 'shopify_url' => null, 'wp_sync_status' => 'not_synced']);
 
-            return $this->create($article);
+            return $this->create($article, $live);
         }
 
         return $result;

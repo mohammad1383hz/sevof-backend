@@ -8,6 +8,7 @@ use App\Models\Article;
 use App\Services\ArticlePublisherResolver;
 use App\Services\Shopify\ShopifyPublishService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class ArticleWordPressController extends Controller
 {
@@ -22,8 +23,10 @@ class ArticleWordPressController extends Controller
      * توجه: این متد الزاماً مقاله را «منتشر» نمی‌کند؛ بسته به تنظیم Agent
      * ممکن است مقاله به‌صورت Draft هم ارسال شود.
      */
-    public function syncToWordPress(Article $article): JsonResponse
+    public function syncToWordPress(Request $request, Article $article): JsonResponse
     {
+        $this->authorizeArticle($request, $article);
+
         $publisher = $this->resolver->for($article);
         $target    = $this->targetName($publisher);
 
@@ -46,8 +49,10 @@ class ArticleWordPressController extends Controller
         ]);
     }
 
-    public function destroyOnWordPress(Article $article): JsonResponse
+    public function destroyOnWordPress(Request $request, Article $article): JsonResponse
     {
+        $this->authorizeArticle($request, $article);
+
         $publisher = $this->resolver->for($article);
         $target    = $this->targetName($publisher);
 
@@ -64,8 +69,10 @@ class ArticleWordPressController extends Controller
         ]);
     }
 
-    public function syncStatus(Article $article): JsonResponse
+    public function syncStatus(Request $request, Article $article): JsonResponse
     {
+        $this->authorizeArticle($request, $article);
+
         $publisher = $this->resolver->for($article);
         $target    = $this->targetName($publisher);
 
@@ -83,6 +90,12 @@ class ArticleWordPressController extends Controller
     }
 
     // ---------- Helpers ----------
+
+    /** The site is null when it was soft-deleted; that is refused too. */
+    private function authorizeArticle(Request $request, Article $article): void
+    {
+        abort_if($article->site?->user_id !== $request->user()->id, 403, 'Forbidden.');
+    }
 
     private function targetName(ArticlePublisher $publisher): string
     {

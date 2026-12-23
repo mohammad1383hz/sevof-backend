@@ -1,0 +1,23 @@
+# Sevof Shopify app. Fill in client_id, then:  shopify app deploy --path deploy/shopify
+# The page itself is served by Laravel (GET /api/v1/shopify/entry); there is no separate app server.
+name = "Sevof"
+client_id = "<SHOPIFY_CLIENT_ID>"
+application_url = "https://api.sevof.com/api/v1/shopify/entry"
+embedded = true
+
+[access_scopes]
+# Keep identical to config/shopify.php
+scopes = "read_content,write_content,read_products,write_products,read_files,write_files"
+# The merchant picks a Sevof site first, then Sevof starts OAuth itself (ShopifyOAuthService).
+use_legacy_install_flow = true
+
+[auth]
+redirect_urls = ["https://api.sevof.com/api/v1/shopify/callback"]
+
+[webhooks]
+api_version = "2026-10"
+
+# app/uninstalled is subscribed per store in ShopifyOAuthService::finishSetup().
+[[webhooks.subscriptions]]
+compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+uri = "https://api.sevof.com/api/shopify/webhooks"

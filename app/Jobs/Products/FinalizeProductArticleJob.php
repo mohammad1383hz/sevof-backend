@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Products;
 
+use App\Jobs\PublishToShopifyJob;
 use App\Models\ProductArticle;
 use App\Models\ProductArticleSection;
 use App\Services\Products\ProductArticleWriterService;
@@ -78,6 +79,10 @@ class FinalizeProductArticleJob implements ShouldQueue
             'completed_at' => now(),
             'error_message' => null,
         ]), 200);
+
+        if ($this->article->site->shopifyConnection?->autoPublishes()) {
+            PublishToShopifyJob::dispatch($this->article);
+        }
     }
 
     public function failed(?Throwable $exception): void

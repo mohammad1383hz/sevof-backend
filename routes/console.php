@@ -1,6 +1,7 @@
 <?php
 
 use App\Console\Commands\RunAutopilotAgents;
+use App\Services\Shopify\ShopifyTokenService;
 use Illuminate\Support\Facades\Schedule;
 
 Schedule::command(RunAutopilotAgents::class)
@@ -67,3 +68,10 @@ Schedule::command('subscriptions:notify-expired')
     ->timezone('UTC')
     ->onOneServer()
     ->withoutOverlapping(30);
+
+// Shopify refresh tokens expire after 90 days without use
+Schedule::call(fn () => app(ShopifyTokenService::class)->refreshIdle())
+    ->name('shopify:refresh-idle-tokens')
+    ->dailyAt('02:00')
+    ->timezone('UTC')
+    ->onOneServer();

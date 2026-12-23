@@ -10,6 +10,7 @@ use App\Services\Shopify\ShopifyOAuthService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Throwable;
 
 class ShopifyConnectionController extends Controller
@@ -76,15 +77,24 @@ class ShopifyConnectionController extends Controller
     }
 
     /**
-     * App URL configured in the Partner dashboard (install from the Shopify App Store / admin).
+     * App URL configured in the Partner dashboard. Inside Shopify admin (embedded=1) it is our app page;
+     * the page holds no data, it loads everything through ShopifyAppController with a session token.
+     * Outside the admin (install from the Shopify App Store):
      * We can't know which Sevof site the store belongs to, so the front asks the user to pick one.
      */
-    public function entry(Request $request): RedirectResponse
+    public function entry(Request $request): RedirectResponse|Response
     {
         $shop = $this->oauth->normalizeShop($request->query('shop'));
 
         if (! $shop || ! $this->oauth->verifyQueryHmac($request->query())) {
             abort(400, 'Invalid Shopify request.');
+        }
+
+        if ($request->query('embedded') === '1') {
+            return response()
+                ->view('shopify.app', ['clientId' => config('shopify.client_id')])
+                ->header('Content-Security-Policy', "frame-ancestors https://{$shop} https://admin.shopify.com;")
+                ->header('Cache-Control', 'no-store');
         }
 
         // Already connected → straight to that site's dashboard.

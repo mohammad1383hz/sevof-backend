@@ -7,7 +7,9 @@ use App\Http\Controllers\Wp\Agent\AgentKeywordController;
 use App\Http\Controllers\Wp\ArticlePublishController;
 use App\Http\Controllers\Wp\ProductArticleWordPressController;
 use App\Http\Controllers\Wp\WordPressConnectionController;
+use App\Http\Controllers\Shopify\ShopifyAppController;
 use App\Http\Controllers\Shopify\ShopifyConnectionController;
+use App\Http\Middleware\VerifyShopifySessionToken;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -53,6 +55,13 @@ Route::prefix('v1/sites/{site}/product-articles/{article}/publish')->group(funct
 Route::get('v1/shopify/callback', [ShopifyConnectionController::class, 'callback']);
 Route::get('v1/shopify/entry', [ShopifyConnectionController::class, 'entry']);
 Route::post('shopify/webhooks', [ShopifyConnectionController::class, 'webhook']);
+
+// The page inside Shopify admin (App Bridge session token instead of Sanctum).
+Route::prefix('v1/shopify/app')->middleware([VerifyShopifySessionToken::class, 'throttle:shopify-app'])->group(function () {
+    Route::get('overview', [ShopifyAppController::class, 'overview']);
+    Route::put('auto-publish', [ShopifyAppController::class, 'updateAutoPublish']);
+    Route::post('articles/{type}/{id}/publish', [ShopifyAppController::class, 'publish'])->whereIn('type', ['article', 'product']);
+});
 
 /*
 |--------------------------------------------------------------------------

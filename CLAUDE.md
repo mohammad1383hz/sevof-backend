@@ -57,6 +57,14 @@ Commands: `php artisan serve`, `php artisan horizon`, `php artisan schedule:work
     `shopify_connections` → first product sync is queued.
     `GET /api/v1/shopify/entry` is the App URL for installs started from Shopify (redirects to the front's
     `/shopify/connect?shop=` so the user picks a site).
+  - Tokens expire after 1 hour (`expiring=1`); `ShopifyTokenService` refreshes them inside `ShopifyClient::query()`.
+    Never read `access_token` directly. Connections made before this keep a permanent token until they reconnect.
+  - App page inside Shopify admin: `entry` with `embedded=1` renders `resources/views/shopify/app.blade.php`; its API is
+    `/api/v1/shopify/app/*` (`ShopifyAppController`, session token checked by `VerifyShopifySessionToken`).
+    Shows credit, the latest articles and the auto-publish switch. App config: `deploy/shopify/shopify.app.toml`.
+  - Auto-publish: `ShopifyConnection::autoPublishes()` = the switch **and** `default_publish_status = publish`, so choosing
+    draft in Automation always wins. When on, both Finalize jobs dispatch `PublishToShopifyJob` (always live).
+    Articles made through the public API (`Jobs/AgentApi`) are not auto-published.
   - Webhooks: `POST /api/shopify/webhooks` (HMAC) handles `app/uninstalled`, `shop/redact`, and the GDPR
     customer topics (we store no customer data).
   - Articles and product articles are Shopify **blog articles** (`articleCreate/Update/Delete`); the article
@@ -78,8 +86,8 @@ Commands: `php artisan serve`, `php artisan horizon`, `php artisan schedule:work
   Persian mentions and appends a top-priority "OUTPUT LANGUAGE" directive, so output is always in the site's language.
   SERP calls use `ContentLanguage::country()` (default `us`). Translating the prompts themselves to English is open work.
 - **Search Console / refreshes / past articles** — `GoogleSearchConsoleService`, `SearchConsoleInsightsService`,
-  `ArticleRefreshService`, `PastArticlesController` (past posts currently come from the WordPress plugin only;
-  Shopify past articles via `ShopifyClient::listArticles()` are not wired yet).
+  `ArticleRefreshService`, `PastArticlesController` (past posts come from the WordPress plugin,
+  or from the Admin API for a connected Shopify store; see `PastPostsService`).
 
 ## Conventions
 - API messages returned to users are **English** (the front shows them as-is or maps them). Don't add Persian strings.

@@ -86,6 +86,7 @@ class ShopifyOAuthService
             'client_id' => config('shopify.client_id'),
             'client_secret' => config('shopify.client_secret'),
             'code' => (string) ($query['code'] ?? ''),
+            'expiring' => 1, // Shopify no longer accepts permanent tokens for new apps
         ]);
 
         $token = (string) $response->json('access_token');
@@ -98,7 +99,7 @@ class ShopifyOAuthService
             ['site_id' => $site->id],
             [
                 'shop_domain' => $shop,
-                'access_token' => $token,
+                ...ShopifyTokenService::attributes((array) $response->json()),
                 'scopes' => (string) $response->json('scope'),
                 'status' => 'connected',
                 'last_error' => null,
@@ -179,6 +180,41 @@ class ShopifyOAuthService
         $secret = (string) config('shopify.client_secret');
 
         return $secret !== '' && $hmac !== '' && hash_equals(hash_hmac('sha256', $message, $secret), $hmac);
+    }
+
+    /**
+     * Verifies an App Bridge session token (HS256 JWT) and returns its shop, or null.
+     * Docs: https://shopify.dev/docs/apps/build/authentication-authorization/session-tokens
+     */
+    public function shopFromSessionToken(?string $token): ?string
+    {
+        $secret = (string) config('shopify.client_secret');
+
+        if ($secret === '' || ! preg_match('/^([\w-]+)\.([\w-]+)\.([\w-]+)$/D', (string) $token, $parts)) {
+            return null;
+        }
+
+        [, $head, $body, $signature] = $parts;
+        $decode = fn (string $part) => (string) base64_decode(strtr($part, '-_', '+/'));
+
+        if (! hash_equals(hash_hmac('sha256', "{$head}.{$body}", $secret, true), $decode($signature))) {
+            return null;
+        }
+
+        $header = json_decode($decode($head), true);
+        $claims = json_decode($decode($body), true);
+        $leeway = 10;
+
+        if (! is_array($claims) || ($header['alg'] ?? null) !== 'HS256'
+            || ($claims['aud'] ?? null) !== config('shopify.client_id')
+            || (int) ($claims['exp'] ?? 0) < time() - $leeway
+            || (int) ($claims['nbf'] ?? PHP_INT_MAX) > time() + $leeway) {
+            return null;
+        }
+
+        $shop = $this->normalizeShop(is_string($claims['dest'] ?? null) ? $claims['dest'] : null);
+
+        return $shop && ($claims['iss'] ?? null) === "https://{$shop}/admin" ? $shop : null;
     }
 
     /** HMAC of a webhook body (base64). */
