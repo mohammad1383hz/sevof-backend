@@ -24,6 +24,12 @@ return Application::configure(basePath: dirname(__DIR__))
         // There is no Blade login page: API guests get 401, others go to the panel's login.
         $middleware->redirectGuestsTo(fn ($request) => $request->is('api/*') ? null : rtrim((string) config('app.front_url'), '/').'/login');
 
+        // The rate limits of the Shopify app are per store, so the store must be known before throttle runs.
+        $middleware->prependToPriorityList(
+            before: \Illuminate\Routing\Middleware\ThrottleRequests::class,
+            prepend: \App\Http\Middleware\VerifyShopifySessionToken::class,
+        );
+
         $middleware->alias([
             'applicant.match' => \App\Http\Middleware\EnsureTokenMatchesApplicant::class,
             'agent.signature' => \App\Http\Middleware\VerifyAgentSignature::class,
@@ -47,14 +53,14 @@ return Application::configure(basePath: dirname(__DIR__))
             ]);
         })->stop();
 
-        // پیام پیش‌فرض «Too Many Attempts.» انگلیسی است و نمی‌گوید چقدر صبر کند
+        // پیام پیش‌فرض «Too Many Attempts.» نمی‌گوید چقدر صبر کند
         $exceptions->render(function (\Illuminate\Http\Exceptions\ThrottleRequestsException $e, \Illuminate\Http\Request $request) {
             if (! $request->expectsJson() && ! $request->is('api/*')) {
                 return null;
             }
             $minutes = max(1, (int) ceil(((int) ($e->getHeaders()['Retry-After'] ?? 60)) / 60));
 
-            return response()->json(['code' => 'too_many_attempts', 'message' => 'تعداد درخواست‌ها از حد مجاز گذشت. لطفاً '.$minutes.' دقیقه‌ی دیگر دوباره امتحان کنید.'], 429, $e->getHeaders());
+            return response()->json(['code' => 'too_many_attempts', 'message' => 'Too many requests. Please try again in '.$minutes.($minutes === 1 ? ' minute.' : ' minutes.')], 429, $e->getHeaders());
         });
     })
     ->create();

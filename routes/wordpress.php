@@ -7,6 +7,14 @@ use App\Http\Controllers\Wp\Agent\AgentKeywordController;
 use App\Http\Controllers\Wp\ArticlePublishController;
 use App\Http\Controllers\Wp\ProductArticleWordPressController;
 use App\Http\Controllers\Wp\WordPressConnectionController;
+use App\Http\Controllers\Api\AgentSettingsController;
+use App\Http\Controllers\Api\ArticleIdeaController;
+use App\Http\Controllers\Api\PastArticlesController;
+use App\Http\Controllers\Api\Product\PageProduct\PageProductSeoController;
+use App\Http\Controllers\Api\SearchConsoleInsightsController;
+use App\Http\Controllers\Api\SeoAuditController;
+use App\Http\Controllers\Api\SiteManualKeywordController;
+use App\Http\Controllers\Api\Taxonomy\CategorySeoController;
 use App\Http\Controllers\Shopify\ShopifyAppController;
 use App\Http\Controllers\Shopify\ShopifyConnectionController;
 use App\Http\Middleware\VerifyShopifySessionToken;
@@ -61,6 +69,70 @@ Route::prefix('v1/shopify/app')->middleware([VerifyShopifySessionToken::class, '
     Route::get('overview', [ShopifyAppController::class, 'overview']);
     Route::put('auto-publish', [ShopifyAppController::class, 'updateAutoPublish']);
     Route::post('articles/{type}/{id}/publish', [ShopifyAppController::class, 'publish'])->whereIn('type', ['article', 'product']);
+});
+
+// The panel's own features inside Shopify admin: same controllers, limited to the store's site (see the middleware).
+Route::prefix('v1/shopify/app')->middleware([VerifyShopifySessionToken::class.':app', 'throttle:shopify-app'])->group(function () {
+    Route::controller(SeoAuditController::class)->prefix('seo-audit')->group(function () {
+        Route::get('/', 'show');
+        Route::post('/', 'start')->middleware('throttle:6,60');
+        Route::post('stop', 'stop');
+        Route::get('issues', 'issues');
+        Route::post('fix', 'fix')->middleware('throttle:30,1');
+        Route::post('apply', 'apply')->middleware('throttle:30,1');
+        Route::post('issues/{issue}/discard', 'discard')->whereNumber('issue');
+        Route::post('issues/{issue}/revert', 'revert')->whereNumber('issue');
+        Route::post('issues/{issue}/advice', 'advice')->whereNumber('issue')->middleware('throttle:30,1');
+        Route::post('autofix', 'autofix')->middleware('throttle:6,1');
+        Route::post('autofix/stop', 'autofixStop');
+        Route::post('autofix/revert', 'autofixRevert')->middleware('throttle:6,1');
+    });
+
+    Route::controller(CategorySeoController::class)->prefix('collections')->group(function () {
+        Route::get('/', 'index');
+        Route::post('/', 'store');
+        Route::get('catalog', 'terms');
+        Route::post('catalog/sync', 'syncTerms');
+        Route::get('{optimization}', 'show')->whereUlid('optimization');
+        Route::patch('{optimization}', 'update')->whereUlid('optimization');
+        Route::post('{optimization}/approve', 'approve')->whereUlid('optimization');
+        Route::post('{optimization}/retry', 'retry')->whereUlid('optimization');
+    });
+
+    Route::controller(PageProductSeoController::class)->prefix('products')->group(function () {
+        Route::get('/', 'index');
+        Route::post('/', 'store');
+        Route::get('catalog', 'products');
+        Route::get('catalog/sync', 'syncProductsStatus');
+        Route::post('catalog/sync', 'refreshProducts')->middleware('throttle:3,10');
+        Route::post('catalog/import-collection', 'importCategory')->middleware('throttle:10,1');
+        Route::get('{optimization}', 'show')->whereUlid('optimization');
+        Route::patch('{optimization}', 'update')->whereUlid('optimization');
+        Route::post('{optimization}/approve', 'approve')->whereUlid('optimization');
+        Route::post('{optimization}/retry', 'retry')->whereUlid('optimization');
+    });
+
+    Route::controller(PastArticlesController::class)->prefix('past-articles')->group(function () {
+        Route::get('/', 'index');
+        Route::post('sync', 'sync');
+        Route::get('{wordpressArticle}', 'show')->whereUlid('wordpressArticle');
+        Route::post('{wordpressArticle}/refresh', 'refresh')->whereUlid('wordpressArticle');
+    });
+
+    Route::controller(SearchConsoleInsightsController::class)->prefix('article-updates/{articleRefresh}')->whereUlid('articleRefresh')->group(function () {
+        Route::get('/', 'showRefresh');
+        Route::post('apply', 'apply');
+        Route::post('revert', 'revert');
+        Route::post('discard', 'discard');
+    });
+
+    Route::get('automation', [AgentSettingsController::class, 'show']);
+    Route::patch('automation', [AgentSettingsController::class, 'update']);
+    Route::get('topics', [ArticleIdeaController::class, 'index']);
+    Route::patch('topics/{idea}', [ArticleIdeaController::class, 'update'])->whereUlid('idea');
+    Route::get('keywords', [SiteManualKeywordController::class, 'index']);
+    Route::post('keywords', [SiteManualKeywordController::class, 'store']);
+    Route::delete('keywords/{keyword}', [SiteManualKeywordController::class, 'destroy'])->whereNumber('keyword');
 });
 
 /*

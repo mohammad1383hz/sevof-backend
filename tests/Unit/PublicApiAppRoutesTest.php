@@ -65,7 +65,7 @@ class PublicApiAppRoutesTest extends TestCase
         // اگر سایت یا کاربر درست جا نیفتاده بود، کنترلر 403 یا خطای نوع می‌داد؛ این پیام یعنی تا داخل منطق اپ رسیده
         $this->postJson('/api/agent/v1/past-articles/sync', [], ['X-Agent-Key' => self::KEY])
             ->assertStatus(422)
-            ->assertJson(['message' => 'Connect your WordPress site to Sevof first.']);
+            ->assertJson(['message' => 'Connect your site to Sevof first.']);
     }
 
     public function test_items_of_another_site_are_not_reachable(): void

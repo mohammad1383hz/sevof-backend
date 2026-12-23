@@ -6,6 +6,7 @@ use App\Exceptions\InsufficientCreditException;
 use App\Exceptions\WordPressPluginOutdatedException;
 use App\Http\Controllers\Controller;
 use App\Models\ArticleRefresh;
+use App\Models\ShopifyConnection;
 use App\Models\Site;
 use App\Models\WordpressArticle;
 use App\Services\AI\PastArticleRefreshService;
@@ -73,7 +74,11 @@ class PastArticlesController extends Controller
 
         return response()->json([
             'connection' => [
-                'type' => $connection ? 'wordpress' : ($site->shopifyConnection ? 'shopify' : null),
+                'type' => match (true) {
+                    $connection instanceof ShopifyConnection => 'shopify',
+                    $connection !== null => 'wordpress',
+                    default => null,
+                },
                 'plugin_version' => $connection?->plugin_version,
                 'min_plugin_version' => PastPostsService::MIN_PLUGIN_VERSION,
             ],
@@ -107,7 +112,7 @@ class PastArticlesController extends Controller
         $connection = $posts->connection($site);
 
         if (! $connection) {
-            return response()->json(['message' => 'Connect your WordPress site to Sevof first.'], 422);
+            return response()->json(['message' => 'Connect your site to Sevof first.'], 422);
         }
 
         try {
@@ -150,7 +155,7 @@ class PastArticlesController extends Controller
         $connection = $posts->connection($site);
 
         if (! $connection) {
-            return response()->json(['message' => 'Connect your WordPress site to Sevof first.'], 422);
+            return response()->json(['message' => 'Connect your site to Sevof first.'], 422);
         }
 
         if (! $this->syncRunning($connection)) {

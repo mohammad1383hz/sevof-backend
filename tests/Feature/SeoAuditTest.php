@@ -804,10 +804,10 @@ HTML;
         SeoAudit::query()->update(['status' => SeoAudit::STATUS_DONE]);
         $this->postJson($url, ['pages' => 500])->assertStatus(202)->assertJsonPath('data.max_pages', 500);
 
-        // ۶ اسکن در ساعت؛ بعدی پیام فارسی با زمان انتظار می‌گیرد
+        // ۶ اسکن در ساعت؛ بعدی پیامی با زمان انتظار می‌گیرد
         $this->postJson($url, ['pages' => 5])->assertStatus(422);
         $this->postJson($url)->assertStatus(429)->assertJsonPath('code', 'too_many_attempts')
-            ->assertJsonPath('message', fn ($m) => str_contains($m, 'دقیقه'));
+            ->assertJsonPath('message', fn ($m) => str_contains($m, 'minute'));
     }
 
     public function test_crawl_is_parallel_and_stops_early_when_the_site_stops_answering(): void

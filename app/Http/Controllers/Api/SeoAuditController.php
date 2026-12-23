@@ -367,7 +367,7 @@ class SeoAuditController extends Controller
                                 continue;
                             }
                             $availability = $fixes->availability($issue, $site);
-                            $fixable += in_array($availability['via'], ['wp_post', 'site', 'site_meta', 'site_media', 'mixin'], true) ? 1 : 0;
+                            $fixable += in_array($availability['via'], ['wp_post', 'site', 'site_meta', 'site_media', 'shopify'], true) ? 1 : 0;
                             $viaProduct += $availability['via'] === 'product_seo' ? 1 : 0;
                             $couldFix += $fixes->couldFix($issue, $site) ? 1 : 0;
                             if ($issue->fix_status) {

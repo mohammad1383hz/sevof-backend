@@ -20,7 +20,8 @@ class AgentSettingsController extends Controller
         $this->authorizeSiteAccess($request, $site);
 
         return response()->json([
-            'data' => AgentSetting::firstOrCreate(['site_id' => $site->id]),
+            // fresh: a row created just now does not have the database defaults yet
+            'data' => AgentSetting::firstOrCreate(['site_id' => $site->id])->fresh(),
         ]);
     }
 
