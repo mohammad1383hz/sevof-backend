@@ -143,7 +143,8 @@ class ShopifyAppTest extends TestCase
         $this->get($this->entryUrl(['shop' => self::SHOP, 'embedded' => '1']))
             ->assertOk()
             ->assertHeader('Content-Security-Policy', 'frame-ancestors https://'.self::SHOP.' https://admin.shopify.com;')
-            ->assertSee('<meta name="shopify-api-key" content="client">', false);
+            ->assertSee('<meta name="shopify-api-key" content="client">', false)
+            ->assertSee('<script src="https://app.sevof.com/shopify-app/app.js"></script>', false);
 
         $this->get($this->entryUrl(['shop' => self::SHOP]))
             ->assertRedirect('https://app.sevof.com/shopify/connect?shop='.self::SHOP);

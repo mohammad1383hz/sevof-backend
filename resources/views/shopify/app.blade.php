@@ -1,4 +1,5 @@
-{{-- Sevof page inside Shopify admin. Holds no store data: public/shopify/app.js loads everything from /api/v1/shopify/app/*. --}}
+{{-- Sevof page inside Shopify admin. Holds no store data: the script lives in the front repo
+    (public/shopify-app/app.js) and loads everything from /api/v1/shopify/app/* on this origin. --}}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -16,6 +17,6 @@
         <s-section><s-spinner accessibilityLabel="Loading" size="large"></s-spinner></s-section>
     </div>
 </s-page>
-<script src="/shopify/app.js?v={{ filemtime(public_path('shopify/app.js')) }}"></script>
+<script src="{{ rtrim((string) config('app.front_url'), '/') }}/shopify-app/app.js"></script>
 </body>
 </html>

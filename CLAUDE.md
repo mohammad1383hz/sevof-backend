@@ -61,7 +61,8 @@ Commands: `php artisan serve`, `php artisan horizon`, `php artisan schedule:work
     Never read `access_token` directly. Connections made before this keep a permanent token until they reconnect.
   - App page inside Shopify admin: `entry` with `embedded=1` renders `resources/views/shopify/app.blade.php`; its API is
     `/api/v1/shopify/app/*` (`ShopifyAppController`, session token checked by `VerifyShopifySessionToken`).
-    App config: `deploy/shopify/shopify.app.toml`. All screens are in `public/shopify/app.js` (no build step): overview,
+    App config: `deploy/shopify/shopify.app.toml`. All screens are in the front repo, `public/shopify-app/app.js`
+    (no build step; loaded from `FRONT_URL`, so deploy the front first): overview,
     SEO Doctor, collections, products, past articles, automation. Except the overview they reuse the panel's controllers:
     `VerifyShopifySessionToken:app` puts the store's site in `{site}` and its owner in `$request->user()`, and those
     controllers must keep checking that child ids belong to the site. Only listed routes are reachable (`routes/wordpress.php`).
