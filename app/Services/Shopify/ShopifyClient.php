@@ -48,6 +48,12 @@ class ShopifyClient
         return (array) $this->query('{ shop { name primaryDomain { url } } }')['shop'];
     }
 
+    /** @return list<array{id: string, title: string, handle: string}> */
+    public function blogs(): array
+    {
+        return array_values((array) data_get($this->query('{ blogs(first: 250) { nodes { id title handle } } }'), 'blogs.nodes', []));
+    }
+
     /** First blog of the store, created if none exists. Returns its GID. */
     public function defaultBlogId(): string
     {
@@ -341,9 +347,14 @@ class ShopifyClient
 
         if (! empty($json['errors'])) {
             $first = (array) ($json['errors'][0] ?? []);
-            $throttled = data_get($first, 'extensions.code') === 'THROTTLED';
+            // GraphQL answers HTTP 200 even when it refuses the call.
+            $status = match (data_get($first, 'extensions.code')) {
+                'THROTTLED' => 429,
+                'ACCESS_DENIED' => 403, // the app lacks a scope
+                default => 400,
+            };
 
-            throw new ShopifyApiException('Shopify: '.($first['message'] ?? 'GraphQL error'), $throttled ? 429 : 400, $json['errors']);
+            throw new ShopifyApiException('Shopify: '.($first['message'] ?? 'GraphQL error'), $status, $json['errors']);
         }
 
         return (array) ($json['data'] ?? []);

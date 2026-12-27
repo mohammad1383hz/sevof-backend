@@ -7,9 +7,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ShopifyConnection extends Model
 {
+    /** Product and collection features on a store whose app has only read_content/write_content. */
+    public const BLOG_ONLY_MESSAGE = 'Your Shopify app only has blog access. Add the product and file permissions to it in Shopify, release a new version and reconnect.';
+
+    public const OWN_APP_NEEDED_MESSAGE = 'The Sevof one-click app is no longer available. Connect this store with your own Shopify app to keep publishing.';
+
     protected $guarded = ['id'];
 
-    protected $hidden = ['access_token', 'refresh_token'];
+    protected $hidden = ['access_token', 'refresh_token', 'client_secret'];
 
     protected function casts(): array
     {
@@ -18,6 +23,8 @@ class ShopifyConnection extends Model
             'past_posts_synced_at' => 'datetime',
             'past_posts_sync_started_at' => 'datetime',
             'refresh_token' => 'encrypted',
+            'client_secret' => 'encrypted',
+            'installed_at' => 'datetime',
             'token_expires_at' => 'datetime',
             'refresh_token_expires_at' => 'datetime',
             'auto_publish' => 'boolean',
@@ -34,13 +41,32 @@ class ShopifyConnection extends Model
         return $this->status === 'connected' && $this->shop_domain && $this->access_token;
     }
 
-    /** The usable connection of a store (the latest one if several Sevof sites were connected to it). */
-    public static function currentForShop(string $shop): ?self
+    /** Byline of new articles when the merchant didn't choose one: the store's own name. */
+    public function defaultAuthor(): string
     {
-        return static::where('shop_domain', $shop)
-            ->latest('id')
-            ->get()
-            ->first(fn (self $connection) => $connection->isConnected() && $connection->site);
+        return $this->shop_name ?: (string) config('app.name', 'Sevof');
+    }
+
+    /** False only for stores connected through the former one-click Sevof app: they have to enter their own app once. */
+    public function usesOwnApp(): bool
+    {
+        return (string) $this->client_id !== '';
+    }
+
+    /** @return array{client_id: string, client_secret: string} the app this store's tokens belong to */
+    public function appCredentials(): array
+    {
+        return ['client_id' => (string) $this->client_id, 'client_secret' => (string) $this->client_secret];
+    }
+
+    /** Whether the merchant granted a scope. write_x includes read_x; old rows without a stored list are trusted. */
+    public function can(string $scope): bool
+    {
+        $granted = array_filter(array_map('trim', explode(',', (string) $this->scopes)));
+
+        return $granted === []
+            || in_array($scope, $granted, true)
+            || in_array(preg_replace('/^read_/', 'write_', $scope), $granted, true);
     }
 
     /**

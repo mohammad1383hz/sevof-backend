@@ -24,12 +24,6 @@ return Application::configure(basePath: dirname(__DIR__))
         // There is no Blade login page: API guests get 401, others go to the panel's login.
         $middleware->redirectGuestsTo(fn ($request) => $request->is('api/*') ? null : rtrim((string) config('app.front_url'), '/').'/login');
 
-        // The rate limits of the Shopify app are per store, so the store must be known before throttle runs.
-        $middleware->prependToPriorityList(
-            before: \Illuminate\Routing\Middleware\ThrottleRequests::class,
-            prepend: \App\Http\Middleware\VerifyShopifySessionToken::class,
-        );
-
         $middleware->alias([
             'applicant.match' => \App\Http\Middleware\EnsureTokenMatchesApplicant::class,
             'agent.signature' => \App\Http\Middleware\VerifyAgentSignature::class,

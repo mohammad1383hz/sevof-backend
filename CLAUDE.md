@@ -15,7 +15,7 @@ The front is `E:\backup\front-univeciry\seobot-national` (React, 8 UI languages)
 | Base language | Persian | English; each site's content language is auto-detected |
 | Login | phone OTP (SMS), email, Google | **email (+ emailed 6-digit code) and Google only** — no SMS anywhere |
 | Payments | Zarinpal / Saman (Toman) | **Stripe Checkout**, integer cents in `STRIPE_CURRENCY` (default `usd`) |
-| Store platforms | WordPress/WooCommerce plugin, Mixin | WordPress/WooCommerce plugin, **Shopify (OAuth app)**; Wix/Webflow/Notion planned |
+| Store platforms | WordPress/WooCommerce plugin, Mixin | WordPress/WooCommerce plugin, **Shopify (merchant's own app)**; Wix/Webflow/Notion planned |
 | AI provider | GapGPT/AvalAI proxies | OpenAI directly (`gapgpt` table is just the key pool; set `base_url=https://api.openai.com/v1`) |
 | Timezone | Asia/Tehran | `APP_TIMEZONE` (default UTC) |
 | Passwords | compared in plain text (bug in seobot) | `Hash::make` / `Hash::check` |
@@ -52,21 +52,22 @@ Commands: `php artisan serve`, `php artisan horizon`, `php artisan schedule:work
   Keep the three rules identical (`$site->shopifyConnection?->isConnected()` → Shopify, else WordPress).
 - **Shopify** — `app/Services/Shopify/*`, `app/Http/Controllers/Shopify/ShopifyConnectionController.php`,
   `config/shopify.php`, routes in `routes/wordpress.php`.
-  - OAuth: `POST /v1/sites/{site}/shopify/install {shop}` returns the consent URL; Shopify returns to
-    `GET /api/v1/shopify/callback` (HMAC + one-time encrypted state verified) → token stored encrypted in
-    `shopify_connections` → first product sync is queued.
-    `GET /api/v1/shopify/entry` is the App URL for installs started from Shopify (redirects to the front's
-    `/shopify/connect?shop=` so the user picks a site).
+  - Every store connects through the **merchant's own app** from dev.shopify.com; there is no shared Sevof app.
+    `POST /v1/sites/{site}/shopify/install {shop, client_id, client_secret, access: full|blog}` returns the consent URL; Shopify
+    returns to `GET /api/v1/shopify/callback` (HMAC + one-time encrypted state) → token and credentials are stored encrypted in
+    `shopify_connections` → first product sync is queued. Until the approval the credentials live encrypted in the cache only.
+    Failures return to `/sites/{token}/dashboard?shopify=error&reason=` (codes in `ShopifyConnectException`).
+    HMACs are checked with the secret of the store's app (`signingApp()`).
+  - Rows with `client_id` null come from the former one-click app: they work until their token expires, then the merchant has to
+    enter their own app (`ShopifyConnection::OWN_APP_NEEDED_MESSAGE`).
+  - Scopes: check `$connection->can('write_products')` before product/collection/file calls; blog-only apps are supported
+    (images then load from Sevof's public storage). `POST …/reconnect {access}` renews or widens access.
+  - Setup: `GET …/blogs`, `PUT …/settings {blog_id, author_name}`. Blog, author and tags are sent only when an article is
+    created, so the merchant's own edits in Shopify survive updates.
+  - `GET /api/v1/shopify/entry` is the App URL of the merchants' apps; it only leads to the site's dashboard.
   - Tokens expire after 1 hour (`expiring=1`); `ShopifyTokenService` refreshes them inside `ShopifyClient::query()`.
     Never read `access_token` directly. Connections made before this keep a permanent token until they reconnect.
-  - App page inside Shopify admin: `entry` with `embedded=1` renders `resources/views/shopify/app.blade.php`; its API is
-    `/api/v1/shopify/app/*` (`ShopifyAppController`, session token checked by `VerifyShopifySessionToken`).
-    App config: `deploy/shopify/shopify.app.toml`. All screens are in the front repo, `public/shopify-app/app.js`
-    (no build step; loaded from `FRONT_URL`, so deploy the front first): overview,
-    SEO Doctor, collections, products, past articles, automation. Except the overview they reuse the panel's controllers:
-    `VerifyShopifySessionToken:app` puts the store's site in `{site}` and its owner in `$request->user()`, and those
-    controllers must keep checking that child ids belong to the site. Only listed routes are reachable (`routes/wordpress.php`).
-  - Auto-publish: `ShopifyConnection::autoPublishes()` = the switch **and** `default_publish_status = publish`, so choosing
+  - Auto-publish (`PUT …/settings {auto_publish}`): `ShopifyConnection::autoPublishes()` = the switch **and** `default_publish_status = publish`, so choosing
     draft in Automation always wins. When on, both Finalize jobs dispatch `PublishToShopifyJob` (always live).
     Articles made through the public API (`Jobs/AgentApi`) are not auto-published.
   - Webhooks: `POST /api/shopify/webhooks` (HMAC) handles `app/uninstalled`, `shop/redact`, and the GDPR

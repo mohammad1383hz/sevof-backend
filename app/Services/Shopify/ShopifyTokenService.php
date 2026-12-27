@@ -79,11 +79,17 @@ class ShopifyTokenService
 
     private function refresh(ShopifyConnection $connection): void
     {
+        if (! $connection->usesOwnApp()) {
+            $connection->update(['last_error' => ShopifyConnection::OWN_APP_NEEDED_MESSAGE]);
+
+            throw new ShopifyApiException(ShopifyConnection::OWN_APP_NEEDED_MESSAGE, 401);
+        }
+
+        $approvedAt = $connection->installed_at;
+
         try {
             $response = Http::asJson()->acceptJson()->timeout(20)
-                ->post("https://{$connection->shop_domain}/admin/oauth/access_token", [
-                    'client_id' => config('shopify.client_id'),
-                    'client_secret' => config('shopify.client_secret'),
+                ->post("https://{$connection->shop_domain}/admin/oauth/access_token", $connection->appCredentials() + [
                     'grant_type' => 'refresh_token',
                     'refresh_token' => (string) $connection->refresh_token,
                 ]);
@@ -91,8 +97,18 @@ class ShopifyTokenService
             throw new ShopifyApiException('Could not reach Shopify: '.$e->getMessage());
         }
 
+        // The merchant approved the app again meanwhile: this answer is about the old token, keep the new one.
+        if (($latest = $connection->fresh()) && $latest->installed_at?->ne($approvedAt ?? now()->addYear())) {
+            $connection->refresh();
+
+            return;
+        }
+
         if ($response->successful() && $response->json('access_token')) {
-            $connection->update(self::attributes((array) $response->json()) + ['last_error' => null]);
+            // The scope list is included, so permissions the merchant added or removed since are noticed here.
+            $connection->update(self::attributes((array) $response->json())
+                + ['last_error' => null]
+                + array_filter(['scopes' => (string) $response->json('scope')]));
 
             return;
         }

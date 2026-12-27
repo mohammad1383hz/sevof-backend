@@ -2,6 +2,7 @@
 
 namespace App\Services\Products\PageProduct;
 
+use App\Models\ShopifyConnection;
 use App\Models\Site;
 use App\Models\SiteProduct;
 
@@ -31,6 +32,10 @@ class PageProductSeoPublisherResolver
     public function unavailableReason(Site $site, ?SiteProduct $product): ?string
     {
         if ($this->isShopify($site)) {
+            if (! $site->shopifyConnection->can('write_products')) {
+                return ShopifyConnection::BLOG_ONLY_MESSAGE;
+            }
+
             return ! $product || ! $product->external_id || $product->source !== 'shopify'
                 ? 'Only products synced from your Shopify store can be edited.'
                 : null;

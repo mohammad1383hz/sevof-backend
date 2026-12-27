@@ -76,9 +76,10 @@ class SiteProductService
         $startedAt = now()->startOfSecond();
 
         // Shopify store connected via OAuth → read the catalog from the Admin API (no crawling).
+        // An app with blog access only can't read products, so that store is crawled like an unconnected one.
         $shopify = $site->shopifyConnection;
 
-        if ($shopify?->isConnected()) {
+        if ($shopify?->isConnected() && $shopify->can('read_products')) {
             [$productsCount, $complete] = app(\App\Services\Shopify\ShopifyProductSync::class)->sync($site, $shopify, $this->limit);
             $isWordpress = $isWoocommerce = false;
             $site->update(['is_wordpress' => false, 'is_woocommerce' => false]);
@@ -1812,6 +1813,10 @@ class SiteProductService
 
         // Shopify: a collection link (/collections/{handle}); the storefront may use the primary domain or *.myshopify.com
         if ($shopify?->isConnected()) {
+            if (! $shopify->can('read_products')) {
+                return $fail(\App\Models\ShopifyConnection::BLOG_ONLY_MESSAGE);
+            }
+
             if (! preg_match('#/collections/([^/?\#]+)#i', $url, $m)) {
                 return $fail('This is not a collection link. Open the collection in your store and copy its address (…/collections/name).');
             }

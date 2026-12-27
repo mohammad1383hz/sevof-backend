@@ -127,6 +127,12 @@ class ShopifyPublishService implements ArticlePublisher
         try {
             return $client->createArticle($input);
         } catch (ShopifyApiException $e) {
+            // The chosen blog was deleted in Shopify: say so instead of failing with an unclear message forever.
+            if (in_array($e->statusCode, [404, 422], true) && collect(is_array($e->body) ? $e->body : [])
+                ->contains(fn ($error) => in_array('blogId', (array) data_get($error, 'field'), true))) {
+                throw new ShopifyApiException('The selected blog no longer exists in your store. Choose another one in the Shopify connection settings.', 422, $e->body);
+            }
+
             if (! isset($input['metafields']) || ! str_contains(mb_strtolower($e->getMessage()), 'metafield')) {
                 throw $e;
             }

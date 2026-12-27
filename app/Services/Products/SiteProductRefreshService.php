@@ -35,7 +35,7 @@ class SiteProductRefreshService extends SiteProductService
         $t = microtime(true);
 
         // Shopify: the Admin API is cheap and exact, so a full sync replaces the daily crawl
-        if ($site->shopifyConnection?->isConnected()) {
+        if ($site->shopifyConnection?->isConnected() && $site->shopifyConnection->can('read_products')) {
             return ['mode' => 'shopify'] + parent::sync($site);
         }
 

@@ -51,14 +51,14 @@ class TaxonomyTermsService
     /** null means the site can use category SEO; otherwise the reason shown to the user. */
     public function unavailableReason(Site $site): ?string
     {
-        if ($this->shopify($site)) {
-            return null;
+        if ($shopify = $this->shopify($site)) {
+            return $shopify->can('write_products') ? null : ShopifyConnection::BLOG_ONLY_MESSAGE;
         }
 
         $connection = $site->connection;
 
         if (! $connection || ! $connection->isConnected()) {
-            return 'This site is not connected yet. Connect the Sevof app for Shopify, or install the Sevof Connector plugin on WordPress, from the Automation section.';
+            return 'This site is not connected yet. Connect your Shopify store, or install the Sevof Connector plugin on WordPress, from the Automation section.';
         }
 
         if (version_compare((string) $connection->plugin_version, self::MIN_PLUGIN_VERSION, '<')) {

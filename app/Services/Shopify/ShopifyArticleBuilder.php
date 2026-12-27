@@ -36,12 +36,13 @@ class ShopifyArticleBuilder
             'handle' => $article->slug ?: null,
             'summary' => $article->meta_description ? '<p>'.e($article->meta_description).'</p>' : null,
             'isPublished' => $published,
-            'tags' => self::tagNames($article),
-            'author' => ['name' => $article->site->name ?: config('app.name', 'Sevof')],
         ];
 
+        // Only on create: the merchant may change these in Shopify, and an update must not undo that.
         if ($forCreate) {
             $input['blogId'] = $this->blogId($client);
+            $input['tags'] = self::tagNames($article);
+            $input['author'] = ['name' => self::authorName($client)];
         }
 
         if ($image = $this->cover($article, $client)) {
@@ -59,6 +60,11 @@ class ShopifyArticleBuilder
         }
 
         return array_filter($input, fn ($v) => $v !== null && $v !== '') + ['isPublished' => $published];
+    }
+
+    public static function authorName(ShopifyClient $client): string
+    {
+        return $client->connection()->author_name ?: $client->connection()->defaultAuthor();
     }
 
     public function blogId(ShopifyClient $client): string
@@ -109,14 +115,13 @@ class ShopifyArticleBuilder
                 continue;
             }
 
-            $file = self::readStoredFile($item['path'] ?? null);
+            $alt = (string) ($item['alt'] ?? '');
+            $url = self::imageUrl($item['path'] ?? null, $client, $alt);
 
-            if ($file === null) {
+            if ($url === null) {
                 continue;
             }
 
-            $alt = (string) ($item['alt'] ?? '');
-            $url = $client->uploadImage($file['contents'], $file['filename'], $alt);
             $figure = '<figure style="text-align:center"><img src="'.e($url).'" alt="'.e($alt).'" style="max-width:100%;height:auto"></figure>';
 
             $after = $item['after_section'] ?? 0;
@@ -165,23 +170,31 @@ class ShopifyArticleBuilder
             return null;
         }
 
-        $file = self::readStoredFile($article->image_path);
-
-        if ($file === null) {
-            return null;
-        }
-
         $alt = (string) ($article->image_alt ?? $article->title);
+        $url = self::imageUrl($article->image_path, $client, $alt);
 
-        return ['url' => $client->uploadImage($file['contents'], $file['filename'], $alt), 'altText' => $alt];
+        return $url === null ? null : ['url' => $url, 'altText' => $alt];
     }
 
     /**
-     * Reads an image from the public disk (absolute or relative path), re-encoding large/non-WebP files.
-     *
-     * @return array{contents: string, filename: string}|null
+     * Address of a stored image the store can use. Uploaded to Shopify Files, or our public address when the
+     * merchant's app only has blog access (Shopify then copies the cover itself; images in the text load from Sevof).
      */
-    public static function readStoredFile(?string $path): ?array
+    public static function imageUrl(?string $path, ShopifyClient $client, string $alt): ?string
+    {
+        if (! $client->connection()->can('write_files')) {
+            $path = self::storedPath($path);
+
+            return $path === null ? null : Storage::disk(self::IMAGE_DISK)->url($path);
+        }
+
+        $file = self::readStoredFile($path);
+
+        return $file === null ? null : $client->uploadImage($file['contents'], $file['filename'], $alt);
+    }
+
+    /** Path on the public disk of an absolute or relative path; null if the file is missing. */
+    private static function storedPath(?string $path): ?string
     {
         if (! $path) {
             return null;
@@ -195,10 +208,23 @@ class ShopifyArticleBuilder
             $path = str_replace('\\', '/', ltrim(substr($normalized, strlen($root)), '\\/'));
         }
 
-        if (! $disk->exists($path)) {
+        return $disk->exists($path) ? $path : null;
+    }
+
+    /**
+     * Reads an image from the public disk (absolute or relative path), re-encoding large/non-WebP files.
+     *
+     * @return array{contents: string, filename: string}|null
+     */
+    public static function readStoredFile(?string $path): ?array
+    {
+        $path = self::storedPath($path);
+
+        if ($path === null) {
             return null;
         }
 
+        $disk = Storage::disk(self::IMAGE_DISK);
         $contents = $disk->get($path);
         $filename = basename($path);
         $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));

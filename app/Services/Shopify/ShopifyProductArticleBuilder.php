@@ -42,17 +42,19 @@ class ShopifyProductArticleBuilder
             'handle' => $article->slug ?: null,
             'summary' => $article->meta_description ? '<p>'.e($article->meta_description).'</p>' : null,
             'isPublished' => $published,
-            'author' => ['name' => $article->site->name ?: config('app.name', 'Sevof')],
         ];
 
+        // Only on create, as in ShopifyArticleBuilder: the merchant may change the author in Shopify.
         if ($forCreate) {
             $input['blogId'] = $this->articles->blogId($client);
+            $input['author'] = ['name' => ShopifyArticleBuilder::authorName($client)];
         }
 
+        $alt = (string) ($article->image_alt ?: $article->title);
+
         if ($article->image_status === ProductArticle::IMAGE_STATUS_GENERATED
-            && ($file = ShopifyArticleBuilder::readStoredFile($article->image_path))) {
-            $alt = (string) ($article->image_alt ?: $article->title);
-            $input['image'] = ['url' => $client->uploadImage($file['contents'], $file['filename'], $alt), 'altText' => $alt];
+            && ($url = ShopifyArticleBuilder::imageUrl($article->image_path, $client, $alt))) {
+            $input['image'] = ['url' => $url, 'altText' => $alt];
         }
 
         if ($article->meta_title && $article->meta_title !== $article->title) {

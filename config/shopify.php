@@ -1,22 +1,24 @@
 <?php
 
 /*
-| Shopify public app (OAuth). Create it in the Shopify Partner dashboard:
-|  - App URL:               {APP_URL}/api/v1/shopify/entry
-|  - Allowed redirect URL:  {APP_URL}/api/v1/shopify/callback
-|  - Compliance webhooks (customers/data_request, customers/redact, shop/redact):
-|                           {APP_URL}/api/shopify/webhooks
+| Every store connects through the merchant's own app from dev.shopify.com: its Client ID + Secret are entered in Sevof
+| and stored per store (ShopifyConnectionController). Nothing is needed here except a public https APP_URL, because the
+| panel shows merchants the App URL and Redirect URL below to paste into their app.
 */
 return [
-    'client_id' => env('SHOPIFY_CLIENT_ID'),
-    'client_secret' => env('SHOPIFY_CLIENT_SECRET'),
     'api_version' => env('SHOPIFY_API_VERSION', '2026-10'),
 
     // content: blog articles, pages and their SEO metafields (articles, past articles, SEO Doctor);
     // products: products and collections (product SEO, category SEO, catalog sync);
     // files: article images uploaded to Shopify Files and image alt texts.
-    // Changing this list makes merchants approve the app again on their next install.
+    // After changing this list merchants have to add the new scopes to their app and reconnect.
     'scopes' => env('SHOPIFY_SCOPES', 'read_content,write_content,read_products,write_products,read_files,write_files'),
+
+    // Merchants who only want blog publishing give their own app just these.
+    'blog_scopes' => 'read_content,write_content',
+
+    // App URL merchants enter for their own app. Same host as the redirect URI.
+    'app_url' => env('SHOPIFY_APP_URL', rtrim((string) env('APP_URL'), '/').'/api/v1/shopify/entry'),
 
     'redirect_uri' => env('SHOPIFY_REDIRECT_URI', rtrim((string) env('APP_URL'), '/').'/api/v1/shopify/callback'),
     'webhook_uri' => env('SHOPIFY_WEBHOOK_URI', rtrim((string) env('APP_URL'), '/').'/api/shopify/webhooks'),

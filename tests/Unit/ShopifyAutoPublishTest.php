@@ -13,7 +13,6 @@ use App\Models\Site;
 use App\Services\AI\ArticleWriterService;
 use App\Services\Products\ProductArticleWriterService;
 use App\Services\Shopify\ShopifyApiException;
-use App\Services\Shopify\ShopifyAppDashboardService;
 use App\Services\Shopify\ShopifyArticleBuilder;
 use App\Services\Shopify\ShopifyClient;
 use App\Services\Shopify\ShopifyTokenService;
@@ -23,15 +22,12 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
-use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
-/** The page inside Shopify admin: session tokens, expiring access tokens, auto-publish, article states, credit. */
-class ShopifyAppTest extends TestCase
+/** Expiring access tokens and auto-publish. */
+class ShopifyAutoPublishTest extends TestCase
 {
     private const SHOP = 'demo.myshopify.com';
-
-    private const API = '/api/v1/shopify/app';
 
     protected function setUp(): void
     {
@@ -40,7 +36,7 @@ class ShopifyAppTest extends TestCase
         config([
             'database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:',
             'app.key' => 'base64:'.base64_encode(str_repeat('k', 32)), 'app.front_url' => 'https://app.sevof.com',
-            'cache.default' => 'array', 'shopify.client_id' => 'client', 'shopify.client_secret' => 'shh',
+            'cache.default' => 'array',
         ]);
         DB::purge('sqlite');
         Http::preventStrayRequests();
@@ -106,6 +102,7 @@ class ShopifyAppTest extends TestCase
         }
         (require base_path('database/migrations/2026_10_10_151419_create_shopify_connections.php'))->up();
         (require base_path('database/migrations/2026_12_23_000001_add_app_fields_to_shopify_connections.php'))->up();
+        (require base_path('database/migrations/2026_12_27_000001_add_own_app_to_shopify_connections.php'))->up();
 
         DB::table('users')->insert([['id' => 1], ['id' => 2]]);
         Site::create(['user_id' => 1, 'domain' => 'demo.com']);
@@ -116,131 +113,8 @@ class ShopifyAppTest extends TestCase
     {
         return ShopifyConnection::create($attributes + [
             'site_id' => 1, 'shop_domain' => self::SHOP, 'access_token' => 'old', 'status' => 'connected',
+            'client_id' => 'client', 'client_secret' => 'shpss_x',
         ])->fresh();
-    }
-
-    private function token(array $claims = [], string $secret = 'shh', string $alg = 'HS256'): string
-    {
-        $encode = fn (string $s) => rtrim(strtr(base64_encode($s), '+/', '-_'), '=');
-        $unsigned = $encode(json_encode(['alg' => $alg, 'typ' => 'JWT'])).'.'.$encode(json_encode($claims + [
-            'iss' => 'https://'.self::SHOP.'/admin', 'dest' => 'https://'.self::SHOP, 'aud' => 'client',
-            'exp' => time() + 60, 'nbf' => time() - 1,
-        ]));
-
-        return $unsigned.'.'.$encode(hash_hmac('sha256', $unsigned, $secret, true));
-    }
-
-    private function entryUrl(array $query): string
-    {
-        ksort($query);
-        $query['hmac'] = hash_hmac('sha256', urldecode(http_build_query($query)), 'shh');
-
-        return '/api/v1/shopify/entry?'.http_build_query($query);
-    }
-
-    public function test_entry_shows_the_page_in_admin_and_redirects_outside_it(): void
-    {
-        $this->get($this->entryUrl(['shop' => self::SHOP, 'embedded' => '1']))
-            ->assertOk()
-            ->assertHeader('Content-Security-Policy', 'frame-ancestors https://'.self::SHOP.' https://admin.shopify.com;')
-            ->assertSee('<meta name="shopify-api-key" content="client">', false)
-            ->assertSee('<script src="https://app.sevof.com/shopify-app/app.js"></script>', false);
-
-        $this->get($this->entryUrl(['shop' => self::SHOP]))
-            ->assertRedirect('https://app.sevof.com/shopify/connect?shop='.self::SHOP);
-
-        $this->get('/api/v1/shopify/entry?embedded=1&hmac=bad&shop='.self::SHOP)->assertStatus(400);
-    }
-
-    public function test_bad_session_tokens_are_rejected(): void
-    {
-        $this->connect();
-        $bad = [
-            'none' => null,
-            'garbage' => 'a.b.c',
-            'wrong secret' => $this->token(secret: 'other'),
-            'wrong alg' => $this->token(alg: 'none'),
-            'expired' => $this->token(['exp' => time() - 60]),
-            'not yet valid' => $this->token(['nbf' => time() + 60]),
-            'other app' => $this->token(['aud' => 'other']),
-            'issuer of another shop' => $this->token(['iss' => 'https://evil.myshopify.com/admin']),
-            'not a shop' => $this->token(['dest' => 'https://evil.com', 'iss' => 'https://evil.com/admin']),
-        ];
-
-        foreach ($bad as $case => $token) {
-            $response = $this->withHeaders($token ? ['Authorization' => "Bearer {$token}"] : [])->getJson(self::API.'/overview');
-            $this->assertSame(401, $response->status(), $case);
-            $response->assertHeader('X-Shopify-Retry-Invalid-Session-Request', '1');
-        }
-    }
-
-    public function test_unconnected_store_gets_a_connect_link(): void
-    {
-        $this->withToken($this->token())->getJson(self::API.'/overview')->assertOk()
-            ->assertJsonPath('data.connected', false)
-            ->assertJsonPath('data.connect_url', 'https://app.sevof.com/shopify/connect?shop='.self::SHOP);
-
-        $this->withToken($this->token())->putJson(self::API.'/auto-publish', ['enabled' => true])->assertStatus(409);
-    }
-
-    public function test_overview_shows_credit_and_only_this_sites_articles_newest_first(): void
-    {
-        $this->connect();
-        DB::table('plans')->insert(['id' => 1, 'name' => 'Pro', 'slug' => 'pro', 'credit' => 100]);
-        // 3-month plan: the limit is the subscription's own, not the plan's monthly credit.
-        DB::table('subscriptions')->insert(['user_id' => 1, 'plan_id' => 1, 'status' => 'active', 'period_months' => 3,
-            'credit_limit' => 300, 'credit_used' => 80.5, 'starts_at' => now(), 'ends_at' => now()->addDays(90)]);
-
-        DB::table('articles')->insert([
-            ['token' => 'mine', 'website_id' => 1, 'title' => 'Mine', 'status' => 'completed', 'created_at' => now()->subDay()],
-            ['token' => 'theirs', 'website_id' => 2, 'title' => 'Theirs', 'status' => 'completed', 'created_at' => now()],
-        ]);
-        DB::table('product_articles')->insert(['id' => 'prod', 'site_id' => 1, 'title' => 'Product', 'status' => 'creating_brief', 'created_at' => now()]);
-
-        $this->withToken($this->token())->getJson(self::API.'/overview')->assertOk()
-            ->assertJsonPath('data.credit.remaining', 219.5)
-            ->assertJsonPath('data.credit.limit', 300)
-            ->assertJsonPath('data.auto_publish', false)
-            ->assertJsonPath('data.articles.*.id', ['prod', 'mine'])
-            ->assertJsonPath('data.articles.*.state', ['writing', 'ready']);
-    }
-
-    public function test_auto_publish_switch_and_draft_in_sevof_wins(): void
-    {
-        $connection = $this->connect();
-
-        $this->withToken($this->token())->putJson(self::API.'/auto-publish', ['enabled' => true])
-            ->assertOk()->assertJsonPath('data.auto_publish', true);
-        $this->assertTrue($connection->fresh()->autoPublishes());
-
-        DB::table('agent_settings')->update(['default_publish_status' => 'draft']);
-        $this->assertFalse($connection->fresh()->autoPublishes());
-
-        DB::table('agent_settings')->update(['default_publish_status' => 'publish']);
-        $this->withToken($this->token())->putJson(self::API.'/auto-publish', ['enabled' => false])->assertOk();
-        $this->assertFalse($connection->fresh()->autoPublishes());
-        $this->assertSame('draft', DB::table('agent_settings')->value('default_publish_status'));
-    }
-
-    public function test_publish_is_queued_once_and_only_for_own_finished_articles(): void
-    {
-        $this->connect();
-        DB::table('articles')->insert([
-            ['token' => 'done', 'website_id' => 1, 'status' => 'completed', 'updated_at' => now()],
-            ['token' => 'busy', 'website_id' => 1, 'status' => 'generating_sections', 'updated_at' => now()],
-            ['token' => 'theirs', 'website_id' => 2, 'status' => 'completed', 'updated_at' => now()],
-        ]);
-        $publish = fn (string $id) => $this->withToken($this->token())->postJson(self::API."/articles/article/{$id}/publish");
-
-        $publish('done')->assertStatus(202);
-        $publish('done')->assertStatus(409);
-        $publish('busy')->assertStatus(422);
-        $publish('theirs')->assertNotFound();
-        Bus::assertDispatchedTimes(PublishToShopifyJob::class, 1);
-
-        // A publish whose worker died can be started again.
-        DB::table('articles')->where('token', 'done')->update(['updated_at' => now()->subHour()]);
-        $publish('done')->assertStatus(202);
     }
 
     public function test_expiring_token_is_refreshed_once_and_stored(): void
@@ -371,29 +245,5 @@ class ShopifyAppTest extends TestCase
         $article->refresh();
         $this->assertSame('published', $article->publish_status);
         $this->assertSame('https://demo.com/blogs/news/t', $article->shopify_url);
-    }
-
-    #[DataProvider('states')]
-    public function test_article_states(array $attributes, string $expected): void
-    {
-        $this->assertSame($expected, ShopifyAppDashboardService::state((new Article())->forceFill($attributes)));
-    }
-
-    public static function states(): array
-    {
-        $done = ['status' => 'completed', 'wp_sync_status' => 'synced', 'shopify_article_id' => 'gid://shopify/Article/1'];
-
-        return [
-            [['status' => 'pending'], 'queued'],
-            [['status' => 'generating_meta'], 'writing'],
-            [['status' => 'paused_credit'], 'paused_credit'],
-            [['status' => 'failed'], 'failed'],
-            [['status' => 'completed', 'wp_sync_status' => 'not_synced'], 'ready'],
-            [['status' => 'completed', 'wp_sync_status' => 'synced', 'publish_status' => 'published'], 'ready'], // on WordPress only
-            [['wp_sync_status' => 'syncing'] + $done, 'publishing'],
-            [['wp_sync_status' => 'failed'] + $done, 'publish_failed'],
-            [$done + ['publish_status' => 'draft'], 'draft'],
-            [$done + ['publish_status' => 'published'], 'published'],
-        ];
     }
 }
