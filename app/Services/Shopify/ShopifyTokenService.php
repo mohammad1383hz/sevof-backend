@@ -88,7 +88,7 @@ class ShopifyTokenService
         $approvedAt = $connection->installed_at;
 
         try {
-            $response = Http::asJson()->acceptJson()->timeout(20)
+            $response = Http::asForm()->acceptJson()->timeout(20)
                 ->post("https://{$connection->shop_domain}/admin/oauth/access_token", $connection->appCredentials() + [
                     'grant_type' => 'refresh_token',
                     'refresh_token' => (string) $connection->refresh_token,

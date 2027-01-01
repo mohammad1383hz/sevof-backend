@@ -111,7 +111,7 @@ class ShopifyOAuthService
 
     private function exchange(Site $site, string $shop, #[SensitiveParameter] array $app, string $code, Closure $fail): ShopifyConnection
     {
-        $response = Http::asJson()->acceptJson()->timeout(20)->post("https://{$shop}/admin/oauth/access_token", $app + [
+        $response = Http::asForm()->acceptJson()->timeout(20)->post("https://{$shop}/admin/oauth/access_token", $app + [
             'code' => $code,
             'expiring' => 1, // Shopify no longer accepts permanent tokens for new apps
         ]);

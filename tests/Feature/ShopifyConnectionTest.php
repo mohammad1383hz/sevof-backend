@@ -158,7 +158,7 @@ class ShopifyConnectionTest extends TestCase
         $this->approve($this->state($url))
             ->assertRedirect('https://app.sevof.com/sites/'.$this->site->token.'/dashboard?shopify=connected');
 
-        Http::assertSent(fn (Request $r) => str_contains($r->url(), 'oauth/access_token')
+        Http::assertSent(fn (Request $r) => str_contains($r->url(), 'oauth/access_token') && $r->isForm()
             && $r['client_id'] === self::ID && $r['client_secret'] === self::SECRET && $r['code'] === 'abc' && $r['expiring'] === 1);
 
         $connection = ShopifyConnection::sole();
@@ -442,7 +442,7 @@ class ShopifyConnectionTest extends TestCase
         $this->fakeShopify('write_content');
 
         $this->assertSame('tok', app(ShopifyTokenService::class)->accessToken($connection));
-        Http::assertSent(fn (Request $r) => $r['client_id'] === self::ID && $r['client_secret'] === self::SECRET && $r['grant_type'] === 'refresh_token');
+        Http::assertSent(fn (Request $r) => $r->isForm() && $r['client_id'] === self::ID && $r['client_secret'] === self::SECRET && $r['grant_type'] === 'refresh_token');
         $this->assertFalse($connection->fresh()->can('write_products'), 'a permission removed in Shopify is noticed');
     }
 

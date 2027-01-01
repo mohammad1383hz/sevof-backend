@@ -104,8 +104,7 @@ Commands: `php artisan serve`, `php artisan horizon`, `php artisan schedule:work
 
 ## Tests
 `php vendor/bin/phpunit`. `tests/Unit/SevofIntegrationsTest.php` covers Stripe webhook signatures and Shopify
-OAuth/webhook HMACs and shop-domain validation. Seven tests were already failing when this repo was forked from
-seobot (ChatModelResolver ×3, SiteDomainLimit, SeobotApi ×2, ExampleTest) — fix or delete them rather than ignoring new failures.
+OAuth/webhook HMACs and shop-domain validation. The suite is green; keep it that way.
 
 ## Local setup safety
 `.env` must point at its **own** database (`DB_DATABASE=sevof`). The copied seobot `.env` pointed at seobot's

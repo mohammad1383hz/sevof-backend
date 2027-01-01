@@ -251,8 +251,8 @@ free -h
 - **Google Cloud (OAuth client Sevof):** Authorized JavaScript origin `https://app.sevof.com`؛
   Redirect URI سرچ کنسول `https://api.sevof.com/api/v1/google-search-console/callback`.
 - **Stripe:** Webhook روی `https://api.sevof.com/api/v1/payments/stripe/webhook` و secret آن در `STRIPE_WEBHOOK_SECRET`.
-- **Shopify Partner:** App URL `https://api.sevof.com/api/v1/shopify/entry`، Redirect `https://api.sevof.com/api/v1/shopify/callback`،
-  Webhooks `https://api.sevof.com/api/shopify/webhooks`.
+- **Shopify:** کلید مشترکی لازم نیست؛ هر فروشنده در dev.shopify.com اپ خودش را می‌سازد و Client ID و Secret را در پنل وارد می‌کند.
+  App URL `https://api.sevof.com/api/v1/shopify/entry`، Redirect `https://api.sevof.com/api/v1/shopify/callback` (پنل هر دو را به فروشنده نشان می‌دهد).
 - **ایمیل از `noreply@sevof.com`:** برای اینکه اسپم نشود، رکورد SPF و DKIM برای `sevof.com` لازم است (OpenDKIM فعلاً فقط youtix.site را امضا می‌کند).
 
 ## به‌روزرسانی‌های بعدی
