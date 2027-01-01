@@ -6,12 +6,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Sevof</title>
     <style>
-        body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #F6F6FB; color: #0D0F23; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-        main { max-width: 420px; margin: 24px; padding: 32px; text-align: center; background: #fff; border: 1px solid #E4E5F0; border-radius: 20px; box-shadow: 0 1px 2px rgba(13,15,35,.06), 0 2px 8px rgba(13,15,35,.04); }
-        h1 { margin: 0 0 8px; font-size: 20px; font-weight: 800; }
-        p { margin: 0 0 20px; font-size: 14px; line-height: 1.6; color: #3B3F5C; }
-        a { display: inline-block; padding: 12px 24px; border-radius: 14px; background: #5B47FB; color: #fff; font-size: 14px; font-weight: 700; text-decoration: none; box-shadow: 0 8px 22px -8px rgba(91,71,251,.7); }
-        a:hover, a:focus-visible { background: #4733E6; }
+        :root { color-scheme: light dark; --canvas: #f6f6f4; --surface: #fff; --line: #dbdbd6; --ink: #354649; --muted: #5c5c58; }
+        @media (prefers-color-scheme: dark) { :root { --canvas: #1a1a1a; --surface: #232323; --line: #3a3a3a; --ink: #f2f2ef; --muted: #a8a8a2; } }
+        body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--canvas); color: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+        main { max-width: 420px; margin: 24px; padding: 32px; text-align: center; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+        h1 { margin: 0 0 8px; font-size: 20px; font-weight: 600; }
+        p { margin: 0 0 20px; font-size: 14px; line-height: 1.6; color: var(--muted); }
+        a { display: inline-block; padding: 12px 24px; border-radius: 8px; background: #ff531a; color: #1a1a1a; font-size: 14px; font-weight: 600; text-decoration: none; }
+        a:hover { background: #f0440c; }
+        a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
     </style>
 </head>
 <body>

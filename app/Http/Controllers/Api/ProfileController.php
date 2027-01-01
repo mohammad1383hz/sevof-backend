@@ -10,15 +10,23 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
 
-/** Account settings: name (optional) and email; the email changes only after a code sent to the new address. */
+/** Account settings: name (optional), light/dark appearance and email; the email changes only after a code sent to the new address. */
 class ProfileController extends Controller
 {
     public function update(Request $request): JsonResponse
     {
-        $data = $request->validate(['name' => ['nullable', 'string', 'max:100']]);
+        $data = $request->validate([
+            'name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'theme' => ['sometimes', 'nullable', 'in:light,dark,system'],
+        ]);
+
+        // Only what was sent: saving the theme must not clear the name.
+        if (array_key_exists('name', $data)) {
+            $data['name'] = trim((string) $data['name']) ?: null;
+        }
 
         $user = $request->user();
-        $user->forceFill(['name' => trim((string) ($data['name'] ?? '')) ?: null])->save();
+        $user->forceFill($data)->save();
 
         return response()->json(['message' => 'Your account details were saved.', 'user' => new UserResource($user)]);
     }

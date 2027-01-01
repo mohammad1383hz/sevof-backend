@@ -83,12 +83,26 @@ class AuthController extends Controller
         $data = $request->validate([
             'email' => ['required', 'email', 'max:255'],
             'password' => ['required', 'string', 'min:8', 'max:255'],
+            // Which form was used. Without it, a new email still creates an account (older clients).
+            'intent' => ['nullable', 'in:login,signup'],
         ]);
+        $intent = $data['intent'] ?? null;
+
+        // A typo on the sign-in form must not create an account.
+        if ($intent === 'login' && ! $emailAuthService->accountExists($data['email'])) {
+            $this->recordLogin(null, 'email', false, $request, 'no account with this email');
+
+            return response()->json(['code' => 'account_missing', 'message' => 'No account found with this email.'], 404);
+        }
 
         try {
             $result = $emailAuthService->loginOrRegister($data['email'], $data['password']);
         } catch (InvalidArgumentException $exception) {
             $this->recordLogin(null, 'email', false, $request, $exception->getMessage());
+
+            if ($intent === 'signup' && $emailAuthService->passwordMismatch($data['email'], $data['password'])) {
+                return response()->json(['code' => 'account_exists', 'message' => 'There is already an account with this email.'], 409);
+            }
 
             return response()->json(['message' => $exception->getMessage()], 422);
         }

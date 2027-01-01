@@ -32,7 +32,8 @@ Commands: `php artisan serve`, `php artisan horizon`, `php artisan schedule:work
 ## Key flows and where they live
 
 - **Auth** — `app/Http/Controllers/Api/AuthController.php`, `app/Services/Auth/*`.
-  `POST /api/v1/auth/email/login` creates the account on first use and emails a code; `/auth/email/verify`
+  `POST /api/v1/auth/email/login` signs in or creates the account and emails a code. `intent` (`login`|`signup`) says which
+  form was used: an unknown email on `login` gets 404 `account_missing`, a taken one on `signup` 409 `account_exists`; `/auth/email/verify`
   completes it; `/auth/google` takes a Google ID token (only `email_verified` emails may link to an existing account).
   Admin API login is email + hashed password on `users.is_admin`. All auth routes are throttled.
 - **Billing** — `SubscriptionController` + `app/Services/Billing/StripeService.php`.
@@ -93,6 +94,11 @@ Commands: `php artisan serve`, `php artisan horizon`, `php artisan schedule:work
 - **Search Console / refreshes / past articles** — `GoogleSearchConsoleService`, `SearchConsoleInsightsService`,
   `ArticleRefreshService`, `PastArticlesController` (past posts come from the WordPress plugin,
   or from the Admin API for a connected Shopify store; see `PastPostsService`).
+
+- **Account appearance**: `users.theme` (`light`, `dark`, `system` or null), saved with `PATCH /auth/profile` `{theme}` and returned
+  in `user`, so a new browser opens in the same mode. That endpoint changes only the fields it is sent.
+- **Landing page** lives in the front at `/` and reads `GET /public/plans` for its prices, so a price change needs no front release.
+- Server-rendered pages and mails (error pages, `shopify/own-app`, the code email) use the front's colors with a dark variant.
 
 ## Conventions
 - API messages returned to users are **English** (the front shows them as-is or maps them). Don't add Persian strings.

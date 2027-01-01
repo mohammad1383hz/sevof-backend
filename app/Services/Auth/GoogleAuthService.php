@@ -46,6 +46,12 @@ class GoogleAuthService
         }
 
         if ($user) {
+            // Whoever set a password before this address was verified may not be its owner,
+            // so that password must not open the account Google has just verified.
+            if (! $user->email_verified_at && $user->password) {
+                $user->forceFill(['password' => null])->save();
+            }
+
             $user->update([
                 'google_id' => $googleId,
                 'name' => $payload['name'] ?? $user->name,

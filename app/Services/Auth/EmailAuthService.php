@@ -13,6 +13,19 @@ class EmailAuthService
     ) {
     }
 
+    public function accountExists(string $email): bool
+    {
+        return User::where('email', mb_strtolower(trim($email)))->exists();
+    }
+
+    /** True when the email has an account that this password does not open. */
+    public function passwordMismatch(string $email, string $password): bool
+    {
+        $user = User::where('email', mb_strtolower(trim($email)))->first();
+
+        return $user && (! $user->password || ! Hash::check($password, $user->password));
+    }
+
     /**
      * Existing user: check the password; unverified emails get a fresh code.
      * New email: create the account and send a verification code.
