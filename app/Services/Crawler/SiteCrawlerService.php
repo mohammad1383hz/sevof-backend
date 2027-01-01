@@ -258,10 +258,14 @@ class SiteCrawlerService
             ->withOptions(['verify' => false, 'cookies' => $this->cookies ??= new CookieJar()]);
     }
 
-    /** Shopify's "Restrict access with password" screen (every theme posts form_type=storefront_password). */
+    /**
+     * Shopify's "Restrict access with password" screen: the theme's own (posts form_type=storefront_password),
+     * or the plain one Shopify shows for dev stores, which has no form_type.
+     */
     protected function isShopifyPasswordPage(Response $response): bool
     {
-        return $response->successful() && str_contains($response->body(), 'storefront_password');
+        return $response->successful() && (str_contains($response->body(), 'storefront_password')
+            || ($response->header('powered-by') === 'Shopify' && str_contains($response->body(), 'action="/password"')));
     }
 
     /**
@@ -278,14 +282,14 @@ class SiteCrawlerService
             return false;
         }
 
-        $fields = ['form_type' => 'storefront_password', 'utf8' => '✓'];
+        $fields = [];
 
         $document = new DOMDocument();
         libxml_use_internal_errors(true);
         $document->loadHTML($passwordPage->body());
         libxml_clear_errors();
 
-        $hidden = (new DOMXPath($document))->query("//form[.//input[@name='form_type' and @value='storefront_password']]//input[@type='hidden']");
+        $hidden = (new DOMXPath($document))->query("//form[@action='/password' or .//input[@name='form_type' and @value='storefront_password']]//input[@type='hidden']");
         foreach ($hidden ?: [] as $input) {
             if ($input instanceof DOMElement && $input->getAttribute('name') !== '') {
                 $fields[$input->getAttribute('name')] = $input->getAttribute('value');
